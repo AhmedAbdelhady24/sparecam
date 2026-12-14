@@ -31,8 +31,6 @@ HRESULT ValidateSourceActivation() {
         return hr;
     }
 
-    activate->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 1);
-
     SetStage(L"IMFActivate::ActivateObject(IMFMediaSourceEx)");
     IMFMediaSourceEx* sourceEx = nullptr;
     hr = activate->ActivateObject(IID_PPV_ARGS(&sourceEx));
@@ -107,7 +105,7 @@ DWORD WINAPI CameraThread(LPVOID) {
             &camera);
     }
     if (SUCCEEDED(hr)) {
-        camera->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 1);
+        // Software-only source: do not request associated physical camera sources.
         SetStage(L"IMFVirtualCamera::Start");
         hr = camera->Start(nullptr);
     }

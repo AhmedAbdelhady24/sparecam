@@ -83,7 +83,6 @@ int wmain(int argc, wchar_t** argv) {
         return IsNoInterface(hr) ? 4 : 5;
     }
 
-    activate->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 1);
     IMFMediaSourceEx* sourceEx = nullptr;
     hr = activate->ActivateObject(IID_PPV_ARGS(&sourceEx));
     printf("ActivateObject(IMFMediaSourceEx) -> 0x%08lX\n", static_cast<unsigned long>(hr));
@@ -105,19 +104,20 @@ int wmain(int argc, wchar_t** argv) {
     printf("SpareCam_StartVirtualCamera -> 0x%08X stage=%ls\n", started, stage ? stage : L"");
     if (started != 0) {
         Fail("SpareCam_StartVirtualCamera", started);
-        if (IsNoInterface(started)) {
-            // This is the production failure Ahmed hit. Never treat it as "skipped".
-            stopCamera();
-            FreeLibrary(module);
-            CoUninitialize();
-            return 4;
-        }
-        // Some CI images lack virtual-camera support; activate already proved the missing-interface fix.
-        printf("WARN Start failed with non-E_NOINTERFACE on this host; activate path still OK\n");
         stopCamera();
         FreeLibrary(module);
         CoUninitialize();
-        return 0;
+        if (IsNoInterface(started)) {
+            // Production failure mode: missing IMFActivate / bad factory. Never soft-pass.
+            return 4;
+        }
+        if (started == static_cast<int>(0x80070005L)) {
+            // Webcam privacy denied on some CI images after a good activate path.
+            printf("WARN Start E_ACCESSDENIED after OK activate — treat as environment privacy, not missing interface\n");
+            return 0;
+        }
+        printf("FAIL unexpected Start hr (activate was OK)\n");
+        return 6;
     }
 
     printf("OK Start\n");
