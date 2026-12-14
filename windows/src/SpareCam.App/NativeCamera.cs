@@ -89,6 +89,15 @@ static class NativeCamera
     [DllImport("SpareCam.Source.dll", CallingConvention = CallingConvention.Cdecl)]
     public static extern int SpareCam_StartVirtualCamera();
 
+    [DllImport("SpareCam.Source.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    private static extern IntPtr SpareCam_StartStage();
+
+    public static string StartStage()
+    {
+        var ptr = SpareCam_StartStage();
+        return ptr == IntPtr.Zero ? "" : (Marshal.PtrToStringUni(ptr) ?? "");
+    }
+
     [DllImport("SpareCam.Source.dll", CallingConvention = CallingConvention.Cdecl)]
     public static extern int SpareCam_StopVirtualCamera();
 }

@@ -3,14 +3,18 @@
 #include "FrameBuffer.h"
 
 #include <ks.h>
+#include <ksmedia.h>
 #include <ksproxy.h>
 #include <mfapi.h>
 #include <mferror.h>
+#include <mfidl.h>
 #include <new>
 #include <vector>
 
 namespace {
 const GUID kSourceClsid = {0x6F1C8A24, 0x9B37, 0x4E5D, {0xA1, 0xC0, 0x7D, 0x2E, 0x4B, 0x8F, 0x91, 0xA6}};
+// STATIC_PINNAME_VIDEO_CAPTURE from ksmedia.h — avoid initguid duplicate GUID links.
+const GUID kPinNameVideoCapture = {0xFB6C4281, 0x0353, 0x11D1, {0x90, 0x5F, 0x00, 0x00, 0xC0, 0xCC, 0x16, 0xBA}};
 
 long g_locks = 0;
 
@@ -76,9 +80,44 @@ HRESULT CreateNv12Type(UINT32 width, UINT32 height, IMFMediaType** typeOut) {
     return S_OK;
 }
 
+HRESULT ApplyStreamDeviceAttributes(IMFAttributes* attrs) {
+    if (!attrs) {
+        return E_POINTER;
+    }
+    attrs->SetGUID(MF_DEVICESTREAM_STREAM_CATEGORY, kPinNameVideoCapture);
+    attrs->SetUINT32(MF_DEVICESTREAM_STREAM_ID, 0);
+    attrs->SetUINT32(MF_DEVICESTREAM_FRAMESERVER_SHARED, 1);
+    attrs->SetUINT32(
+        MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES,
+        static_cast<UINT32>(MFFrameSourceTypes::MFFrameSourceTypes_Color));
+    return S_OK;
+}
+
+HRESULT PublishLegacySensorProfile(IMFAttributes* sourceAttributes) {
+    if (!sourceAttributes) {
+        return E_POINTER;
+    }
+    IMFSensorProfileCollection* profiles = nullptr;
+    HRESULT hr = MFCreateSensorProfileCollection(&profiles);
+    if (FAILED(hr)) {
+        // Profiles are recommended; skip if the SDK/runtime lacks them.
+        return S_OK;
+    }
+    IMFSensorProfile* legacy = nullptr;
+    hr = MFCreateSensorProfile(KSCAMERAPROFILE_Legacy, 0, nullptr, &legacy);
+    if (SUCCEEDED(hr)) {
+        legacy->AddProfileFilter(0, L"((RES==*;FRT<=30,1;SUT==*))");
+        profiles->AddProfile(legacy);
+        legacy->Release();
+    }
+    sourceAttributes->SetUnknown(MF_DEVICEMFT_SENSORPROFILE_COLLECTION, profiles);
+    profiles->Release();
+    return S_OK;
+}
+
 class SpareCamSource;
 
-class SpareCamStream : public IMFMediaStream {
+class SpareCamStream : public IMFMediaStream2 {
 public:
     SpareCamStream() : ref_(1) { LockModule(); }
     ~SpareCamStream() { UnlockModule(); }
@@ -87,13 +126,28 @@ public:
         source_ = source;
         descriptor_ = descriptor;
         descriptor_->AddRef();
-        return MFCreateEventQueue(&events_);
+        HRESULT hr = MFCreateEventQueue(&events_);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        hr = MFCreateAttributes(&attributes_, 8);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        ApplyStreamDeviceAttributes(attributes_);
+        ApplyStreamDeviceAttributes(descriptor_);
+        return S_OK;
     }
+
+    IMFAttributes* Attributes() const { return attributes_; }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
-        if (riid == IID_IUnknown || riid == IID_IMFMediaEventGenerator || riid == IID_IMFMediaStream) {
-            *ppv = static_cast<IMFMediaStream*>(this);
+        if (riid == IID_IUnknown ||
+            riid == IID_IMFMediaEventGenerator ||
+            riid == IID_IMFMediaStream ||
+            riid == IID_IMFMediaStream2) {
+            *ppv = static_cast<IMFMediaStream2*>(this);
             AddRef();
             return S_OK;
         }
@@ -106,9 +160,15 @@ public:
         if (n == 0) delete this;
         return n;
     }
-    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* cb, IUnknown* state) override { return events_ ? events_->BeginGetEvent(cb, state) : MF_E_SHUTDOWN; }
-    STDMETHODIMP EndGetEvent(IMFAsyncResult* result, IMFMediaEvent** event) override { return events_ ? events_->EndGetEvent(result, event) : MF_E_SHUTDOWN; }
-    STDMETHODIMP GetEvent(DWORD flags, IMFMediaEvent** event) override { return events_ ? events_->GetEvent(flags, event) : MF_E_SHUTDOWN; }
+    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* cb, IUnknown* state) override {
+        return events_ ? events_->BeginGetEvent(cb, state) : MF_E_SHUTDOWN;
+    }
+    STDMETHODIMP EndGetEvent(IMFAsyncResult* result, IMFMediaEvent** event) override {
+        return events_ ? events_->EndGetEvent(result, event) : MF_E_SHUTDOWN;
+    }
+    STDMETHODIMP GetEvent(DWORD flags, IMFMediaEvent** event) override {
+        return events_ ? events_->GetEvent(flags, event) : MF_E_SHUTDOWN;
+    }
     STDMETHODIMP QueueEvent(MediaEventType type, REFGUID ext, HRESULT status, const PROPVARIANT* value) override {
         return events_ ? events_->QueueEventParamVar(type, ext, status, value) : MF_E_SHUTDOWN;
     }
@@ -121,19 +181,37 @@ public:
         return S_OK;
     }
     STDMETHODIMP RequestSample(IUnknown* token) override;
+    STDMETHODIMP SetStreamState(MF_STREAM_STATE value) override {
+        switch (value) {
+        case MF_STREAM_STATE_RUNNING:
+            return Start();
+        case MF_STREAM_STATE_STOPPED:
+            return Stop();
+        case MF_STREAM_STATE_PAUSED:
+            streamState_ = value;
+            return S_OK;
+        default:
+            return E_INVALIDARG;
+        }
+    }
+    STDMETHODIMP GetStreamState(MF_STREAM_STATE* value) override {
+        if (!value) return E_POINTER;
+        *value = streamState_;
+        return S_OK;
+    }
 
     HRESULT Start() {
-        started_ = true;
+        streamState_ = MF_STREAM_STATE_RUNNING;
         PROPVARIANT empty{};
         PropVariantInit(&empty);
         return events_->QueueEventParamVar(MEStreamStarted, GUID_NULL, S_OK, &empty);
     }
     HRESULT Stop() {
-        started_ = false;
+        streamState_ = MF_STREAM_STATE_STOPPED;
         return events_->QueueEventParamVar(MEStreamStopped, GUID_NULL, S_OK, nullptr);
     }
     HRESULT Shutdown() {
-        started_ = false;
+        streamState_ = MF_STREAM_STATE_STOPPED;
         if (events_) {
             events_->Shutdown();
             events_->Release();
@@ -142,6 +220,10 @@ public:
         if (descriptor_) {
             descriptor_->Release();
             descriptor_ = nullptr;
+        }
+        if (attributes_) {
+            attributes_->Release();
+            attributes_ = nullptr;
         }
         source_ = nullptr;
         return S_OK;
@@ -153,8 +235,9 @@ private:
     long ref_;
     SpareCamSource* source_ = nullptr;
     IMFStreamDescriptor* descriptor_ = nullptr;
+    IMFAttributes* attributes_ = nullptr;
     IMFMediaEventQueue* events_ = nullptr;
-    bool started_ = false;
+    MF_STREAM_STATE streamState_ = MF_STREAM_STATE_STOPPED;
     LONGLONG sampleTime_ = 0;
     std::vector<uint8_t> scratch_;
 };
@@ -182,11 +265,13 @@ private:
     SpareCamSource* owner_;
 };
 
-class SpareCamSource : public IMFMediaSource {
+// Frame Server requires IMFMediaSourceEx + IMFGetService on the custom source.
+// IMFSampleAllocatorControl is implemented by the Microsoft VirtualCamera sample.
+class SpareCamSource : public IMFMediaSourceEx, public IMFGetService, public IMFSampleAllocatorControl {
 public:
     SpareCamSource() : ref_(1), ks_(this) {
         LockModule();
-        MFCreateAttributes(&attributes_, 4);
+        MFCreateAttributes(&attributes_, 8);
     }
     ~SpareCamSource() {
         Shutdown();
@@ -196,6 +281,11 @@ public:
     HRESULT Initialize() {
         HRESULT hr = MFCreateEventQueue(&events_);
         if (FAILED(hr)) return hr;
+        if (attributes_) {
+            attributes_->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+            attributes_->SetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, L"SpareCam");
+            PublishLegacySensorProfile(attributes_);
+        }
         IMFMediaType* types[3] = {};
         hr = CreateNv12Type(640, 480, &types[0]);
         if (SUCCEEDED(hr)) hr = CreateNv12Type(1280, 720, &types[1]);
@@ -205,6 +295,7 @@ public:
             if (type) type->Release();
         }
         if (FAILED(hr)) return hr;
+        ApplyStreamDeviceAttributes(streamDescriptor_);
         IMFMediaTypeHandler* handler = nullptr;
         hr = streamDescriptor_->GetMediaTypeHandler(&handler);
         if (SUCCEEDED(hr)) {
@@ -224,8 +315,21 @@ public:
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
-        if (riid == IID_IUnknown || riid == IID_IMFMediaEventGenerator || riid == IID_IMFMediaSource) {
-            *ppv = static_cast<IMFMediaSource*>(this);
+        if (riid == IID_IUnknown ||
+            riid == IID_IMFMediaEventGenerator ||
+            riid == IID_IMFMediaSource ||
+            riid == IID_IMFMediaSourceEx) {
+            *ppv = static_cast<IMFMediaSourceEx*>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (riid == IID_IMFGetService) {
+            *ppv = static_cast<IMFGetService*>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (riid == IID_IMFSampleAllocatorControl) {
+            *ppv = static_cast<IMFSampleAllocatorControl*>(this);
             AddRef();
             return S_OK;
         }
@@ -246,9 +350,15 @@ public:
         if (n == 0) delete this;
         return n;
     }
-    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* cb, IUnknown* state) override { return events_ ? events_->BeginGetEvent(cb, state) : MF_E_SHUTDOWN; }
-    STDMETHODIMP EndGetEvent(IMFAsyncResult* result, IMFMediaEvent** event) override { return events_ ? events_->EndGetEvent(result, event) : MF_E_SHUTDOWN; }
-    STDMETHODIMP GetEvent(DWORD flags, IMFMediaEvent** event) override { return events_ ? events_->GetEvent(flags, event) : MF_E_SHUTDOWN; }
+    STDMETHODIMP BeginGetEvent(IMFAsyncCallback* cb, IUnknown* state) override {
+        return events_ ? events_->BeginGetEvent(cb, state) : MF_E_SHUTDOWN;
+    }
+    STDMETHODIMP EndGetEvent(IMFAsyncResult* result, IMFMediaEvent** event) override {
+        return events_ ? events_->EndGetEvent(result, event) : MF_E_SHUTDOWN;
+    }
+    STDMETHODIMP GetEvent(DWORD flags, IMFMediaEvent** event) override {
+        return events_ ? events_->GetEvent(flags, event) : MF_E_SHUTDOWN;
+    }
     STDMETHODIMP QueueEvent(MediaEventType type, REFGUID ext, HRESULT status, const PROPVARIANT* value) override {
         return events_ ? events_->QueueEventParamVar(type, ext, status, value) : MF_E_SHUTDOWN;
     }
@@ -267,10 +377,32 @@ public:
         }
         return hr;
     }
-    STDMETHODIMP Start(IMFPresentationDescriptor*, const GUID*, const PROPVARIANT* start) override {
+    STDMETHODIMP Start(IMFPresentationDescriptor* presentation, const GUID* timeFormat, const PROPVARIANT* start) override {
         if (shutdown_) return MF_E_SHUTDOWN;
+        if (!presentation) return E_INVALIDARG;
+        if (timeFormat && *timeFormat != GUID_NULL) return MF_E_UNSUPPORTED_TIME_FORMAT;
+
+        BOOL selected = FALSE;
+        IMFStreamDescriptor* selectedDescriptor = nullptr;
+        HRESULT hr = presentation->GetStreamDescriptorByIndex(0, &selected, &selectedDescriptor);
+        if (FAILED(hr)) return hr;
+        if (selectedDescriptor) selectedDescriptor->Release();
+        if (!selected) return MF_E_INVALIDREQUEST;
+
+        // Frame Server discovers IMFMediaStream2 through MENewStream / MEUpdatedStream.
+        hr = events_->QueueEventParamUnk(
+            announcedStream_ ? MEUpdatedStream : MENewStream,
+            GUID_NULL,
+            S_OK,
+            static_cast<IMFMediaStream2*>(stream_));
+        if (FAILED(hr)) return hr;
+        announcedStream_ = true;
+
         started_ = true;
-        if (stream_) stream_->Start();
+        if (stream_) {
+            hr = stream_->Start();
+            if (FAILED(hr)) return hr;
+        }
         return events_->QueueEventParamVar(MESourceStarted, GUID_NULL, S_OK, start);
     }
     STDMETHODIMP Stop() override {
@@ -281,7 +413,7 @@ public:
     }
     STDMETHODIMP Pause() override {
         if (shutdown_) return MF_E_SHUTDOWN;
-        return events_->QueueEventParamVar(MESourcePaused, GUID_NULL, S_OK, nullptr);
+        return MF_E_INVALID_STATE_TRANSITION;
     }
     STDMETHODIMP Shutdown() override {
         if (shutdown_) return MF_E_SHUTDOWN;
@@ -307,12 +439,53 @@ public:
         return S_OK;
     }
 
+    STDMETHODIMP GetSourceAttributes(IMFAttributes** sourceAttributes) override {
+        if (!sourceAttributes) return E_POINTER;
+        *sourceAttributes = nullptr;
+        if (shutdown_ || !attributes_) return MF_E_SHUTDOWN;
+        attributes_->AddRef();
+        *sourceAttributes = attributes_;
+        return S_OK;
+    }
+    STDMETHODIMP GetStreamAttributes(DWORD streamId, IMFAttributes** streamAttributes) override {
+        if (!streamAttributes) return E_POINTER;
+        *streamAttributes = nullptr;
+        if (shutdown_ || !stream_) return MF_E_SHUTDOWN;
+        if (streamId != 0 || !stream_->Attributes()) return MF_E_INVALIDSTREAMNUMBER;
+        stream_->Attributes()->AddRef();
+        *streamAttributes = stream_->Attributes();
+        return S_OK;
+    }
+    STDMETHODIMP SetD3DManager(IUnknown*) override {
+        // Software NV12 path; DXGI manager is optional.
+        return S_OK;
+    }
+
+    STDMETHODIMP GetService(REFGUID, REFIID, LPVOID* object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        return MF_E_UNSUPPORTED_SERVICE;
+    }
+
+    STDMETHODIMP SetDefaultAllocator(DWORD, IUnknown*) override {
+        // We allocate with MFCreateMemoryBuffer (DoesNotNeedAllocator).
+        return S_OK;
+    }
+    STDMETHODIMP GetAllocatorUsage(DWORD streamId, DWORD* inputStreamId, MFSampleAllocatorUsage* usage) override {
+        if (!inputStreamId || !usage) return E_POINTER;
+        if (streamId != 0) return MF_E_INVALIDSTREAMNUMBER;
+        *inputStreamId = streamId;
+        *usage = MFSampleAllocatorUsage_DoesNotNeedAllocator;
+        return S_OK;
+    }
+
     SpareCamStream* stream() const { return stream_; }
 
 private:
     long ref_;
     bool shutdown_ = false;
     bool started_ = false;
+    bool announcedStream_ = false;
     IMFMediaEventQueue* events_ = nullptr;
     IMFStreamDescriptor* streamDescriptor_ = nullptr;
     SpareCamStream* stream_ = nullptr;
@@ -328,9 +501,7 @@ STDMETHODIMP_(ULONG) KsControl::Release() { return owner_->Release(); }
 STDMETHODIMP SpareCamStream::GetMediaSource(IMFMediaSource** source) {
     if (!source) return E_POINTER;
     if (!source_) return MF_E_SHUTDOWN;
-    *source = source_;
-    source_->AddRef();
-    return S_OK;
+    return source_->QueryInterface(IID_PPV_ARGS(source));
 }
 
 HRESULT SpareCamStream::CreateSample(IMFSample** sampleOut, IUnknown* token) {
@@ -393,7 +564,7 @@ HRESULT SpareCamStream::CreateSample(IMFSample** sampleOut, IUnknown* token) {
 
 STDMETHODIMP SpareCamStream::RequestSample(IUnknown* token) {
     if (!events_ || !descriptor_) return MF_E_SHUTDOWN;
-    if (!started_) return MF_E_MEDIA_SOURCE_WRONGSTATE;
+    if (streamState_ != MF_STREAM_STATE_RUNNING) return MF_E_MEDIA_SOURCE_WRONGSTATE;
     IMFSample* sample = nullptr;
     HRESULT hr = CreateSample(&sample, token);
     if (FAILED(hr)) return hr;

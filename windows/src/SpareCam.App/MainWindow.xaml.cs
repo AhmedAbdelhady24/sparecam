@@ -76,9 +76,21 @@ public partial class MainWindow : Window
         var registered = NativeCamera.SpareCam_Register();
         var started = NativeCamera.SpareCam_StartVirtualCamera();
         _cameraReady = started == 0;
-        CameraStatus.Text = _cameraReady
-            ? "SpareCam is registered for this Windows session. In Teams or the Camera app, choose SpareCam. Windows adds “Windows Virtual Camera” to the name. It disappears when you quit."
-            : "The virtual camera did not start (0x" + started.ToString("X8") + "). Register returned 0x" + registered.ToString("X8") + " and the frame buffer returned 0x" + created.ToString("X8") + ". Windows 11 22H2 or newer is required. If this keeps failing, run SpareCam once as administrator.";
+        if (_cameraReady)
+        {
+            CameraStatus.Text =
+                "SpareCam is registered for this Windows session. In Teams or the Camera app, choose SpareCam. Windows adds “Windows Virtual Camera” to the name. It disappears when you quit.";
+            return;
+        }
+
+        var stage = NativeCamera.StartStage();
+        var stageText = string.IsNullOrWhiteSpace(stage) ? "IMFVirtualCamera::Start" : stage;
+        CameraStatus.Text =
+            "The virtual camera did not start (0x" + started.ToString("X8") +
+            ") at " + stageText +
+            ". Register returned 0x" + registered.ToString("X8") +
+            " and the frame buffer returned 0x" + created.ToString("X8") +
+            ". Register and the frame buffer only prepare COM registration and shared memory; Windows Frame Server still has to activate the media source. 0x80004002 means a required source interface was missing. Windows 11 22H2 or newer is required. If this keeps failing, run SpareCam once as administrator.";
     }
 
     private void Shutdown()
