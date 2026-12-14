@@ -12,7 +12,7 @@
     <Window.Resources>
         <Style TargetType="Button">
             <Setter Property="Background" Value="{StaticResource Accent}" />
-            <Setter Property="Foreground" Value="#FF2A1C08" />
+            <Setter Property="Foreground" Value="{StaticResource OnAccent}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Padding" Value="16,10" />
             <Setter Property="BorderThickness" Value="0" />
@@ -28,19 +28,19 @@
             </Setter>
         </Style>
         <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#FF2A2A26" />
+            <Setter Property="Background" Value="{StaticResource GhostFill}" />
             <Setter Property="Foreground" Value="{StaticResource Foam}" />
         </Style>
         <Style x:Key="Raised" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#FF3A3934" />
+            <Setter Property="Background" Value="{StaticResource RaisedFill}" />
             <Setter Property="Foreground" Value="{StaticResource Foam}" />
         </Style>
         <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#FF161614" />
+            <Setter Property="Background" Value="{StaticResource Field}" />
             <Setter Property="Foreground" Value="{StaticResource Foam}" />
-            <Setter Property="BorderBrush" Value="#FF3E3C36" />
+            <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
             <Setter Property="Padding" Value="10,8" />
-            <Setter Property="CaretBrush" Value="{StaticResource Accent}" />
+            <Setter Property="CaretBrush" Value="{StaticResource Foam}" />
         </Style>
     </Window.Resources>
     <Grid Margin="24">
@@ -88,7 +88,7 @@
                         </StackPanel>
                         <StackPanel x:Name="WifiLink" Visibility="Collapsed">
                             <TextBlock Text="Same network, plus the 6-digit code on the phone." TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
-                            <ListBox x:Name="Phones" DisplayMemberPath="Label" Height="88" Margin="0,8,0,0" Background="#FF161614" Foreground="{StaticResource Foam}" BorderThickness="0" />
+                            <ListBox x:Name="Phones" DisplayMemberPath="Label" Height="88" Margin="0,8,0,0" Background="{StaticResource Field}" Foreground="{StaticResource Foam}" BorderThickness="0" />
                             <TextBlock Text="Address" Margin="0,10,0,4" />
                             <TextBox x:Name="Address" />
                             <TextBlock Text="Wi-Fi code" Margin="0,10,0,4" />

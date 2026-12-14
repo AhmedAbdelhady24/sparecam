@@ -11,22 +11,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val Gold = Color(0xFFE8B86A)
-private val OnGold = Color(0xFF2A1C08)
-private val Ink = Color(0xFF121210)
-private val Card = Color(0xFF1C1C19)
-private val Foam = Color(0xFFF4F1EA)
-private val Muted = Color(0xFFA39E94)
-private val Track = Color(0xFF2A2A26)
-private val Raised = Color(0xFF3A3934)
+// Cursor-like chrome: black, dark grey, white. No gold / teal.
+private val Black = Color(0xFF0A0A0A)
+private val Ink = Color(0xFF141414)
+private val Card = Color(0xFF1C1C1C)
+private val Track = Color(0xFF262626)
+private val Raised = Color(0xFF333333)
+private val Border = Color(0xFF3D3D3D)
+private val Foam = Color(0xFFFFFFFF)
+private val Muted = Color(0xFF8B8B8B)
 
 private val DarkColors = darkColorScheme(
-    primary = Gold,
-    onPrimary = OnGold,
+    primary = Foam,
+    onPrimary = Black,
     primaryContainer = Raised,
     onPrimaryContainer = Foam,
-    secondary = Gold,
-    onSecondary = OnGold,
+    secondary = Foam,
+    onSecondary = Black,
     secondaryContainer = Raised,
     onSecondaryContainer = Foam,
     background = Ink,
@@ -36,34 +37,34 @@ private val DarkColors = darkColorScheme(
     surfaceVariant = Track,
     onSurfaceVariant = Muted,
     surfaceTint = Color.Transparent,
-    surfaceContainerLowest = Ink,
-    surfaceContainerLow = Color(0xFF161614),
+    surfaceContainerLowest = Black,
+    surfaceContainerLow = Color(0xFF181818),
     surfaceContainer = Track,
     surfaceContainerHigh = Raised,
-    surfaceContainerHighest = Color(0xFF45433D),
-    outline = Color(0xFF3E3C36),
+    surfaceContainerHighest = Color(0xFF404040),
+    outline = Border,
     outlineVariant = Track,
 )
 
 private val LightColors = lightColorScheme(
-    primary = Gold,
-    onPrimary = OnGold,
-    primaryContainer = Color(0xFFE4DDD0),
-    onPrimaryContainer = Color(0xFF1C1C19),
-    secondary = Gold,
-    onSecondary = OnGold,
-    secondaryContainer = Color(0xFFE4DDD0),
-    onSecondaryContainer = Color(0xFF1C1C19),
-    background = Foam,
-    onBackground = Color(0xFF1C1C19),
-    surface = Color(0xFFFFFCF7),
-    onSurface = Color(0xFF1C1C19),
-    surfaceVariant = Color(0xFFECE7DE),
-    onSurfaceVariant = Color(0xFF5E584F),
+    primary = Black,
+    onPrimary = Foam,
+    primaryContainer = Color(0xFFE8E8E8),
+    onPrimaryContainer = Black,
+    secondary = Black,
+    onSecondary = Foam,
+    secondaryContainer = Color(0xFFE8E8E8),
+    onSecondaryContainer = Black,
+    background = Color(0xFFF5F5F5),
+    onBackground = Black,
+    surface = Foam,
+    onSurface = Black,
+    surfaceVariant = Color(0xFFEBEBEB),
+    onSurfaceVariant = Color(0xFF5C5C5C),
     surfaceTint = Color.Transparent,
-    surfaceContainer = Color(0xFFECE7DE),
-    surfaceContainerHigh = Color(0xFFE4DDD0),
-    outline = Color(0xFFD4CDC0),
+    surfaceContainer = Color(0xFFEBEBEB),
+    surfaceContainerHigh = Color(0xFFE0E0E0),
+    outline = Color(0xFFD0D0D0),
 )
 
 private val ExpressiveShapes = Shapes(

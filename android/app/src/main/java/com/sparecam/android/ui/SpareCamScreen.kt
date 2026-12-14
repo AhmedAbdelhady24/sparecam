@@ -605,15 +605,14 @@ private fun OverlayTool(
     icon: ImageVector? = null,
     content: (@Composable () -> Unit)? = null,
 ) {
-    val gold = Color(0xFFE8B86A)
-    val ink = Color(0xFF2A1C08)
+    val ink = Color(0xFF0A0A0A)
     val fill = when {
-        active -> gold
+        active -> Color.White
         lit -> Color.White
         else -> Color.Black.copy(alpha = 0.45f)
     }
     val stroke = when {
-        active -> gold
+        active -> Color.White
         lit -> ink.copy(alpha = 0.35f)
         else -> Color.White.copy(alpha = 0.85f)
     }
@@ -637,8 +636,7 @@ private fun OverlayTool(
 
 @Composable
 private fun Shutter(running: Boolean, lit: Boolean, onClick: () -> Unit) {
-    val gold = Color(0xFFE8B86A)
-    val ink = Color(0xFF2A1C08)
+    val ink = Color(0xFF0A0A0A)
     val onWhite = running && lit
     Box(
         Modifier
@@ -647,12 +645,12 @@ private fun Shutter(running: Boolean, lit: Boolean, onClick: () -> Unit) {
             .background(when {
                 onWhite -> Color.White
                 running -> Color.Black.copy(alpha = 0.45f)
-                else -> gold
+                else -> Color.White
             })
             .border(2.dp, when {
                 onWhite -> ink.copy(alpha = 0.35f)
                 running -> Color.White
-                else -> gold
+                else -> Color.White
             }, CircleShape)
             .clickable(onClick = onClick)
             .semantics { contentDescription = if (running) "Stop" else "Start camera" },

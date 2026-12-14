@@ -1,23 +1,24 @@
 import SwiftUI
 
-private enum Tungsten {
-    static let ink = Color(red: 18.0 / 255, green: 18.0 / 255, blue: 16.0 / 255)
-    static let card = Color(red: 28.0 / 255, green: 28.0 / 255, blue: 25.0 / 255)
-    static let foam = Color(red: 244.0 / 255, green: 241.0 / 255, blue: 234.0 / 255)
-    static let muted = Color(red: 163.0 / 255, green: 158.0 / 255, blue: 148.0 / 255)
-    static let accent = Color(red: 232.0 / 255, green: 184.0 / 255, blue: 106.0 / 255)
-    static let onAccent = Color(red: 42.0 / 255, green: 28.0 / 255, blue: 8.0 / 255)
+// Cursor-like chrome: black, dark grey, white, soft blur on cards.
+private enum Chrome {
+    static let ink = Color(red: 20.0 / 255, green: 20.0 / 255, blue: 20.0 / 255)
+    static let card = Color(red: 28.0 / 255, green: 28.0 / 255, blue: 28.0 / 255).opacity(0.72)
+    static let foam = Color.white
+    static let muted = Color(red: 139.0 / 255, green: 139.0 / 255, blue: 139.0 / 255)
+    static let accent = Color.white
+    static let onAccent = Color(red: 10.0 / 255, green: 10.0 / 255, blue: 10.0 / 255)
 }
 
-private struct TungstenButtonStyle: ButtonStyle {
+private struct ChromeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(Tungsten.onAccent)
+            .foregroundStyle(Chrome.onAccent)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(
-                Tungsten.accent.opacity(configuration.isPressed ? 0.82 : 1),
+                Chrome.accent.opacity(configuration.isPressed ? 0.82 : 1),
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
     }
@@ -42,13 +43,13 @@ struct ContentView: View {
                 Text("SpareCam")
                     .font(.system(size: 40, weight: .semibold))
                 Text("Your Android phone, as a camera Teams and Photo Booth can select.")
-                    .foregroundStyle(Tungsten.muted)
+                    .foregroundStyle(Chrome.muted)
                 preview
                 Text(activator.message)
                     .font(.callout)
-                    .foregroundStyle(Tungsten.muted)
+                    .foregroundStyle(Chrome.muted)
                 Button("Enable system camera") { activator.activate() }
-                    .buttonStyle(TungstenButtonStyle())
+                    .buttonStyle(ChromeButtonStyle())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             ScrollView {
@@ -75,8 +76,8 @@ struct ContentView: View {
         }
         .padding(24)
         .frame(minWidth: 920, minHeight: 680)
-        .background(Tungsten.ink)
-        .foregroundStyle(Tungsten.foam)
+        .background(Chrome.ink)
+        .foregroundStyle(Chrome.foam)
         .preferredColorScheme(.dark)
         .onAppear {
             session.startDiscovery()
@@ -117,7 +118,7 @@ struct ContentView: View {
                 Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 28))
             } else {
                 Text("The picture shows up here after the phone pairs.")
-                    .foregroundStyle(Tungsten.muted)
+                    .foregroundStyle(Chrome.muted)
                     .padding()
             }
         }
@@ -128,7 +129,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(session.status)
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(session.paired ? Tungsten.foam : Tungsten.muted)
+                .foregroundStyle(session.paired ? Chrome.foam : Chrome.muted)
             card {
                 Text("Connection").font(.title2.weight(.semibold))
                 Text("\(control.facing.capitalized) · \(control.rotation)° · \(control.height >= 1000 ? "1080p" : control.height <= 480 ? "480p" : "720p") · \(control.fps) fps")
@@ -142,11 +143,11 @@ struct ContentView: View {
                 if link == "USB" {
                     Text("Cable and USB debugging. No code.")
                         .font(.callout)
-                        .foregroundStyle(Tungsten.muted)
+                        .foregroundStyle(Chrome.muted)
                 } else {
                     Text("Same network, plus the 6-digit code on the phone.")
                         .font(.callout)
-                        .foregroundStyle(Tungsten.muted)
+                        .foregroundStyle(Chrome.muted)
                     Picker("Phone", selection: $address) {
                         Text("Type an address").tag("")
                         ForEach(session.phones) { phone in
@@ -164,7 +165,7 @@ struct ContentView: View {
             Button(action: linkAction) {
                 Text(linkActionTitle).frame(maxWidth: .infinity)
             }
-            .buttonStyle(TungstenButtonStyle())
+            .buttonStyle(ChromeButtonStyle())
         }
     }
 
@@ -234,7 +235,7 @@ struct ContentView: View {
             }
             Toggle("Play the phone mic on this Mac", isOn: $monitor)
             Toggle("Send the mic to BlackHole", isOn: $cable)
-            Text(cableHint).font(.callout).foregroundStyle(Tungsten.muted)
+            Text(cableHint).font(.callout).foregroundStyle(Chrome.muted)
         }
     }
 
@@ -273,7 +274,8 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 10, content: content)
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Tungsten.card, in: RoundedRectangle(cornerRadius: 22))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background(Chrome.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func connect() {
