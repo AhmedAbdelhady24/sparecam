@@ -593,6 +593,7 @@ public:
         MFCreateAttributes(&store_, 8);
     }
     ~SpareCamActivate() {
+        DetachObject();
         if (store_) {
             store_->Release();
             store_ = nullptr;
@@ -620,29 +621,42 @@ public:
     STDMETHODIMP ActivateObject(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        IMFMediaSource* source = nullptr;
-        HRESULT hr = CreateSpareCamSource(&source);
-        if (FAILED(hr)) return hr;
 
-        // Pipeline attributes set on the activate must land on the source store.
-        IMFMediaSourceEx* sourceEx = nullptr;
-        if (SUCCEEDED(source->QueryInterface(IID_PPV_ARGS(&sourceEx)))) {
-            IMFAttributes* sourceAttrs = nullptr;
-            if (SUCCEEDED(sourceEx->GetSourceAttributes(&sourceAttrs))) {
-                if (store_) {
-                    store_->CopyAllItems(sourceAttrs);
+        if (!source_) {
+            IMFMediaSource* source = nullptr;
+            HRESULT hr = CreateSpareCamSource(&source);
+            if (FAILED(hr)) return hr;
+
+            // Pipeline attributes set on the activate must land on the source store.
+            IMFMediaSourceEx* sourceEx = nullptr;
+            if (SUCCEEDED(source->QueryInterface(IID_PPV_ARGS(&sourceEx)))) {
+                IMFAttributes* sourceAttrs = nullptr;
+                if (SUCCEEDED(sourceEx->GetSourceAttributes(&sourceAttrs))) {
+                    if (store_) {
+                        store_->CopyAllItems(sourceAttrs);
+                    }
+                    sourceAttrs->Release();
                 }
-                sourceAttrs->Release();
+                sourceEx->Release();
             }
-            sourceEx->Release();
+            source_ = source;
         }
 
-        hr = source->QueryInterface(riid, ppv);
-        source->Release();
-        return hr;
+        return source_->QueryInterface(riid, ppv);
     }
-    STDMETHODIMP ShutdownObject() override { return E_NOTIMPL; }
-    STDMETHODIMP DetachObject() override { return E_NOTIMPL; }
+    STDMETHODIMP ShutdownObject() override {
+        if (source_) {
+            source_->Shutdown();
+        }
+        return S_OK;
+    }
+    STDMETHODIMP DetachObject() override {
+        if (source_) {
+            source_->Release();
+            source_ = nullptr;
+        }
+        return S_OK;
+    }
 
     STDMETHODIMP GetItem(REFGUID k, PROPVARIANT* v) override { return store_ ? store_->GetItem(k, v) : MF_E_NOT_INITIALIZED; }
     STDMETHODIMP GetItemType(REFGUID k, MF_ATTRIBUTE_TYPE* t) override { return store_ ? store_->GetItemType(k, t) : MF_E_NOT_INITIALIZED; }
@@ -678,6 +692,7 @@ public:
 private:
     long ref_;
     IMFAttributes* store_ = nullptr;
+    IMFMediaSource* source_ = nullptr;
 };
 
 class ClassFactory : public IClassFactory {

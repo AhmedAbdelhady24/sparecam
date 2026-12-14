@@ -21,15 +21,29 @@ jobs:
       - name: Virtual camera smoke (Activate + Start)
         shell: pwsh
         run: |
+          # Frame Server (LocalService) + Frame Server Monitor (LocalSystem) must be able to
+          # LoadLibrary the media-source DLL. User-profile build dirs cause Start → E_ACCESSDENIED.
           $dir = "windows\src\SpareCam.Source\build\Release"
           $dll = Join-Path $dir "SpareCam.Source.dll"
           $smoke = Join-Path $dir "SpareCamVCamSmoke.exe"
           if (-not (Test-Path $dll)) { throw "Missing $dll" }
           if (-not (Test-Path $smoke)) { throw "Missing $smoke" }
+
+          $install = "C:\Program Files\SpareCamSmoke"
+          New-Item -ItemType Directory -Force -Path $install | Out-Null
+          Copy-Item $dll (Join-Path $install "SpareCam.Source.dll") -Force
+          $installedDll = Join-Path $install "SpareCam.Source.dll"
+          icacls $install /grant "*S-1-5-7:(OI)(CI)RX" /grant "*S-1-5-18:(OI)(CI)RX" /grant "*S-1-5-11:(OI)(CI)RX" | Out-Null
+          # Allow webcam capability for services that host Frame Server.
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam" /v Value /t REG_SZ /d Allow /f | Out-Null
+          & "$env:SystemRoot\System32\regsvr32.exe" /s $installedDll
+          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
+
           Write-Host "OS:" ([System.Environment]::OSVersion.VersionString)
-          & $smoke $dll
+          Write-Host "Smoke DLL:" $installedDll
+          & $smoke $installedDll
           if ($LASTEXITCODE -ne 0) {
-            throw "VCamSmoke failed with exit $LASTEXITCODE (4 means E_NOINTERFACE / missing IMFActivate path)"
+            throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed e.g. E_ACCESSDENIED from bad DLL path)"
           }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out

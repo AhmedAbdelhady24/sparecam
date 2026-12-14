@@ -1,6 +1,7 @@
 // Smoke-test the same activation path Frame Server uses for IMFVirtualCamera::Start.
-// Exit 0 only when CoCreate(IMFActivate) + ActivateObject + Start succeed (or Start is
-// unavailable on the host OS for a documented non-E_NOINTERFACE reason).
+// Exit 0 only when CoCreate(IMFActivate) + ActivateObject + Start succeed.
+// The DLL path passed on the command line must be readable by Frame Server
+// (Program Files / other machine-wide path) — user-profile build dirs yield E_ACCESSDENIED.
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -108,15 +109,13 @@ int wmain(int argc, wchar_t** argv) {
         FreeLibrary(module);
         CoUninitialize();
         if (IsNoInterface(started)) {
-            // Production failure mode: missing IMFActivate / bad factory. Never soft-pass.
+            // Production failure mode: missing IMFActivate / bad factory.
             return 4;
         }
         if (started == static_cast<int>(0x80070005L)) {
-            // Webcam privacy denied on some CI images after a good activate path.
-            printf("WARN Start E_ACCESSDENIED after OK activate — treat as environment privacy, not missing interface\n");
-            return 0;
+            // Almost always: Frame Server cannot load the DLL (user-profile / MotW path).
+            printf("HINT Start E_ACCESSDENIED — register from Program Files (Frame Server LocalService must read the DLL)\n");
         }
-        printf("FAIL unexpected Start hr (activate was OK)\n");
         return 6;
     }
 
