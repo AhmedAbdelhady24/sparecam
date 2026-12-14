@@ -64,14 +64,12 @@ private struct ChromeSegment<T: Hashable>: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                         .background(
-                            Group {
-                                if on {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(Chrome.foam)
-                                        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-                                }
-                            }
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(on ? Chrome.foam : Color.clear)
+                                .shadow(color: .black.opacity(on ? 0.25 : 0), radius: 6, y: 2)
                         )
+                        // Plain buttons only hit opaque text unless the full chip is shaped.
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
