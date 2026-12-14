@@ -43,6 +43,12 @@ import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilterChipDefaults
@@ -181,33 +187,36 @@ private fun SpareCamScreen(
     }
 }
 
+private fun pageLabel(item: Page): String = when (item) {
+    Page.Camera -> "Camera"
+    Page.Connect -> "Connect"
+    Page.Picture -> "Picture"
+}
+
+private fun pageIcon(item: Page, active: Boolean): ImageVector = when (item) {
+    Page.Camera -> if (active) Icons.Filled.PhotoCamera else Icons.Outlined.PhotoCamera
+    Page.Connect -> if (active) Icons.Filled.Link else Icons.Outlined.Link
+    Page.Picture -> if (active) Icons.Filled.Tune else Icons.Outlined.Tune
+}
+
 @Composable
 private fun RowScope.PageNav(item: Page, selected: Page, onSelect: (Page) -> Unit) {
-    val label = when (item) {
-        Page.Camera -> "Camera"
-        Page.Connect -> "Connect"
-        Page.Picture -> "Picture"
-    }
+    val active = item == selected
     NavigationBarItem(
-        selected = item == selected,
+        selected = active,
         onClick = { onSelect(item) },
-        label = { Text(label) },
+        label = { Text(pageLabel(item)) },
         colors = NavigationBarItemDefaults.colors(
             selectedIconColor = MaterialTheme.colorScheme.onSurface,
             selectedTextColor = MaterialTheme.colorScheme.onSurface,
             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            indicatorColor = Color.Transparent,
+            indicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
         icon = {
-            Box(
-                Modifier
-                    .height(4.dp)
-                    .width(24.dp)
-                    .background(
-                        if (item == selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                        RoundedCornerShape(4.dp),
-                    ),
+            Icon(
+                pageIcon(item, active),
+                contentDescription = pageLabel(item),
             )
         },
     )
@@ -330,9 +339,9 @@ private fun CameraStage(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                OverlayPage("Camera", selected = true, lit = lit) {}
-                OverlayPage("Connect", selected = false, lit = lit) { onPage(Page.Connect) }
-                OverlayPage("Picture", selected = false, lit = lit) { onPage(Page.Picture) }
+                OverlayPage(Page.Camera, selected = true, lit = lit) {}
+                OverlayPage(Page.Connect, selected = false, lit = lit) { onPage(Page.Connect) }
+                OverlayPage(Page.Picture, selected = false, lit = lit) { onPage(Page.Picture) }
             }
         }
     }
@@ -658,22 +667,30 @@ private fun Shutter(running: Boolean, lit: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OverlayPage(label: String, selected: Boolean, lit: Boolean, onClick: () -> Unit) {
+private fun OverlayPage(item: Page, selected: Boolean, lit: Boolean, onClick: () -> Unit) {
+    val label = pageLabel(item)
     val color = when {
         lit && selected -> Color(0xFF1C1C19)
         lit -> Color(0xFF1C1C19).copy(alpha = 0.55f)
         selected -> Color.White
         else -> Color.White.copy(alpha = 0.62f)
     }
-    Text(
-        label,
-        color = color,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .semantics { contentDescription = label },
-    )
+    ) {
+        Icon(pageIcon(item, selected), contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            color = color,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = 12.sp,
+        )
+    }
 }
 
 @Composable
