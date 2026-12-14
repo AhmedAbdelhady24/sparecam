@@ -15,9 +15,18 @@ jobs:
           java-version: 17
       - name: Check the protocol fixture
         run: python3 protocol/tools/check_golden.py
+      # setup-android@v3 still asks for the removed "tools" package; install only what we need.
       - uses: android-actions/setup-android@v3
-      - name: Install SDK 37
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+        with:
+          packages: platform-tools
+      - name: Install SDK platform and build-tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;35.0.0"
       - name: Test and build
         working-directory: android
         run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpareCam-android
+          path: android/app/build/outputs/apk/debug/app-debug.apk
