@@ -229,7 +229,7 @@ public:
             AddRef();
             return S_OK;
         }
-        if (riid == IID_IKsControl) {
+        if (riid == __uuidof(IKsControl)) {
             *ppv = static_cast<IKsControl*>(&ks_);
             AddRef();
             return S_OK;

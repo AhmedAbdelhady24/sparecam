@@ -4,12 +4,23 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Protocol fixture
-        run: swiftc macos/Shared/Protocol.swift protocol/tools/CheckMain.swift -o /tmp/sparecam-check && /tmp/sparecam-check protocol/fixtures/golden.bin
+        run: python3 protocol/tools/check_golden.py
+      - name: Swift golden check
+        run: |
+          swiftc -parse-as-library macos/Shared/Protocol.swift protocol/tools/CheckMain.swift -o /tmp/sparecam-check
+          /tmp/sparecam-check protocol/fixtures/golden.bin
       - name: Compile without a signing identity
-        run: xcodebuild -project macos/SpareCam.xcodeproj -scheme SpareCam -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build
+        run: |
+          xcodebuild -project macos/SpareCam.xcodeproj -scheme SpareCam \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build

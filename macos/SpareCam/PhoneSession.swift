@@ -14,7 +14,7 @@ final class DiscoveredPhone: Identifiable, ObservableObject {
 }
 
 final class PhoneSession: ObservableObject {
-    @Published var status = "Looking for phones…"
+    @Published var status = "Disconnected"
     @Published var phones: [DiscoveredPhone] = []
     @Published var paired = false
     @Published var preview = Data()
@@ -27,7 +27,9 @@ final class PhoneSession: ObservableObject {
     private let queue = DispatchQueue(label: "sparecam.phone")
     private var buffer = Data()
     private var pairedFlag = false
+    private var overUsb = false
     private var generation = 0
+    private var lastPreview = Date.distantPast
 
     func startDiscovery() {
         udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
@@ -52,13 +54,20 @@ final class PhoneSession: ObservableObject {
         listener = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         listener?.setEventHandler { [weak self] in self?.readBeacon(fd) }
         listener?.resume()
-        DispatchQueue.main.async { self.status = "Listening for phones on the network." }
+        DispatchQueue.main.async {
+            if !self.paired { self.status = "Disconnected" }
+        }
     }
 
-    func connect(host: String, pairing: String) {
-        disconnect()
+    func connect(host: String, pairing: String, overUsb: Bool) {
+        stopLink()
+        self.overUsb = overUsb
         generation += 1
         let token = generation
+        DispatchQueue.main.async {
+            self.paired = false
+            self.status = overUsb ? "Connecting · USB" : "Connecting · Wi-Fi"
+        }
         let port = NWEndpoint.Port(rawValue: 4747)!
         let endpointHost = NWEndpoint.Host(host.trimmingCharacters(in: .whitespaces))
         let connection = NWConnection(host: endpointHost, port: port, using: .tcp)
@@ -69,7 +78,9 @@ final class PhoneSession: ObservableObject {
             case .ready:
                 self.send(FrameCodec.encodeHelloDesktop(name: "SpareCam", pairing: pairing.trimmingCharacters(in: .whitespaces)))
                 self.receive(token)
-                DispatchQueue.main.async { self.status = "Connected. Waiting for the phone to accept the code." }
+                DispatchQueue.main.async {
+                    self.status = overUsb ? "Connecting · USB" : "Connecting · Wi-Fi"
+                }
             case .failed(let error):
                 DispatchQueue.main.async { self.status = error.localizedDescription }
             default:
@@ -79,19 +90,34 @@ final class PhoneSession: ObservableObject {
         connection.start(queue: queue)
     }
 
-    func connectUsb(pairing: String) {
+    func connectUsb() {
         DispatchQueue.global().async { [weak self] in
             guard let self else { return }
-            let devices = Self.runAdb("devices")
-            if !devices.contains("\tdevice") {
-                let message = devices.contains("unauthorized")
-                    ? "The phone has not allowed USB debugging yet."
-                    : "No phone is visible to adb. Turn on USB debugging and install platform-tools."
+            guard let adb = Self.adbExecutable() else {
+                DispatchQueue.main.async {
+                    self.status = "SpareCam cannot find adb. Install Android platform-tools. It is usually in ~/Library/Android/sdk/platform-tools."
+                }
+                return
+            }
+            let listed = Self.runAdb(adb, ["devices", "-l"])
+            guard let serial = Self.preferredSerial(in: listed) else {
+                let message = listed.contains("unauthorized")
+                    ? "The phone has not allowed USB debugging yet. Tap Allow on the phone."
+                    : "No phone is visible to adb. Turn on USB debugging and accept the prompt."
                 DispatchQueue.main.async { self.status = message }
                 return
             }
-            _ = Self.runAdb("forward tcp:4747 tcp:4747")
-            DispatchQueue.main.async { self.connect(host: "127.0.0.1", pairing: pairing) }
+            _ = Self.runAdb(adb, ["forward", "--remove-all"])
+            let forwarded = Self.runAdb(adb, ["-s", serial, "forward", "tcp:4747", "tcp:4747"])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard forwarded == "4747" || forwarded.isEmpty else {
+                DispatchQueue.main.async { self.status = "USB forward failed: \(forwarded)" }
+                return
+            }
+            DispatchQueue.main.async {
+                self.status = "Connecting · USB"
+                self.connect(host: "127.0.0.1", pairing: "", overUsb: true)
+            }
         }
     }
 
@@ -101,14 +127,20 @@ final class PhoneSession: ObservableObject {
     }
 
     func disconnect() {
+        stopLink()
+        DispatchQueue.main.async {
+            self.paired = false
+            self.status = "Disconnected"
+        }
+    }
+
+    private func stopLink() {
         generation += 1
         pairedFlag = false
+        overUsb = false
         connection?.cancel()
         connection = nil
         buffer.removeAll()
-        DispatchQueue.main.async {
-            self.paired = false
-        }
     }
 
     private func receive(_ token: Int) {
@@ -123,7 +155,7 @@ final class PhoneSession: ObservableObject {
                     self.pairedFlag = false
                     DispatchQueue.main.async {
                         self.paired = false
-                        self.status = "The phone disconnected."
+                        self.status = "Disconnected"
                     }
                 }
                 return
@@ -153,20 +185,24 @@ final class PhoneSession: ObservableObject {
 
     private func handle(_ message: StreamMessage) {
         switch message {
-        case let .hello(fields):
+        case .hello:
             pairedFlag = true
-            let name = (try? fields["name"]?.asString()) ?? "phone"
+            let label = self.overUsb ? "Connected · USB" : "Connected · Wi-Fi"
             DispatchQueue.main.async {
                 self.paired = true
-                self.status = "Paired with \(name)."
+                self.status = label
             }
         case let .video(pts, width, height, jpeg):
             let now = Int64(Date().timeIntervalSince1970 * 1_000_000)
             let delay = Double(now - pts) / 1000
             let label = delay > -2000 && delay < 10000 ? String(format: "Delay %.0f ms", delay) : "Delay —"
-            DispatchQueue.main.async {
-                self.preview = jpeg
-                self.latency = label
+            let showPreview = Date().timeIntervalSince(lastPreview) > 0.1
+            if showPreview { lastPreview = Date() }
+            if showPreview {
+                DispatchQueue.main.async {
+                    self.preview = jpeg
+                    self.latency = label
+                }
             }
             FrameWriter.shared.publish(jpeg: jpeg, sourceWidth: width, sourceHeight: height, ptsUs: pts)
         case let .audio(_, _, _, pcm):
@@ -179,8 +215,11 @@ final class PhoneSession: ObservableObject {
             send(FrameCodec.encodePong())
         case let .pairReject(reason):
             let text = reason == "busy" ? "The phone is already paired with another computer." : "The pairing code was rejected."
-            DispatchQueue.main.async { self.status = text }
-            disconnect()
+            stopLink()
+            DispatchQueue.main.async {
+                self.paired = false
+                self.status = text
+            }
         default:
             break
         }
@@ -192,12 +231,13 @@ final class PhoneSession: ObservableObject {
 
     private func readBeacon(_ fd: Int32) {
         var storage = [UInt8](repeating: 0, count: 2048)
+        let capacity = storage.count
         var addr = sockaddr_in()
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let count = storage.withUnsafeMutableBytes { raw -> Int in
             withUnsafeMutablePointer(to: &addr) { addrPtr in
                 addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sock in
-                    recvfrom(fd, raw.baseAddress, storage.count, 0, sock, &len)
+                    recvfrom(fd, raw.baseAddress, capacity, 0, sock, &len)
                 }
             }
         }
@@ -215,10 +255,39 @@ final class PhoneSession: ObservableObject {
         }
     }
 
-    private static func runAdb(_ args: String) -> String {
+    private static func preferredSerial(in listing: String) -> String? {
+        let rows = listing.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("List of") && !$0.isEmpty }
+        let online = rows.filter { $0.contains("\tdevice") || $0.contains(" device") }
+        let usb = online.filter { $0.contains("usb:") }
+        let chosen = usb.first ?? (online.count == 1 ? online[0] : nil)
+        return chosen?.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init)
+    }
+
+    private static func adbExecutable() -> URL? {
+        var candidates: [String] = []
+        let env = ProcessInfo.processInfo.environment
+        for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+            if let root = env[key] { candidates.append(root + "/platform-tools/adb") }
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        candidates.append(contentsOf: [
+            "/opt/homebrew/bin/adb",
+            "/usr/local/bin/adb",
+            home + "/Library/Android/sdk/platform-tools/adb",
+            home + "/Android/Sdk/platform-tools/adb",
+        ])
+        if let path = env["PATH"] {
+            candidates.append(contentsOf: path.split(separator: ":").map { "\($0)/adb" })
+        }
+        return candidates
+            .map { URL(fileURLWithPath: $0) }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    private static func runAdb(_ adb: URL, _ args: [String]) -> String {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["adb"] + args.split(separator: " ").map(String.init)
+        process.executableURL = adb
+        process.arguments = args
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -227,7 +296,7 @@ final class PhoneSession: ObservableObject {
             process.waitUntilExit()
             return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         } catch {
-            return "adb is not on PATH. Install Android platform-tools."
+            return "adb failed to start."
         }
     }
 }

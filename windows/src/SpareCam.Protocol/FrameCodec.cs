@@ -29,6 +29,7 @@ public sealed class ControlState
 {
     public string Facing { get; set; } = "back";
     public bool Torch { get; set; }
+    public int Rotation { get; set; }
     public double Zoom { get; set; } = 1.0;
     public double Ev { get; set; }
     public string WhiteBalance { get; set; } = "auto";
@@ -39,6 +40,7 @@ public sealed class ControlState
     public int JpegQuality { get; set; } = 60;
     public bool Mic { get; set; } = true;
     public string Buffer { get; set; } = "latest";
+    public bool Mirror { get; set; }
 
     public void ApplyPreset()
     {
@@ -56,7 +58,7 @@ public sealed class ControlState
                 Height = 1080;
                 Fps = 30;
                 JpegQuality = 80;
-                Buffer = "smooth";
+                Buffer = "latest";
                 break;
             default:
                 Preset = "balanced";
@@ -69,21 +71,25 @@ public sealed class ControlState
         }
     }
 
-    public static ControlState FromJson(Dictionary<string, JsonValue> fields) => new()
+    public static ControlState FromJson(Dictionary<string, JsonValue> fields)
     {
-        Facing = fields["facing"].AsString(),
-        Torch = fields["torch"].AsBool(),
-        Zoom = fields["zoom"].AsDouble(),
-        Ev = fields["ev"].AsDouble(),
-        WhiteBalance = fields["wb"].AsString(),
-        Preset = fields["preset"].AsString(),
-        Width = fields["width"].AsInt(),
-        Height = fields["height"].AsInt(),
-        Fps = fields["fps"].AsInt(),
-        JpegQuality = fields["jpegQuality"].AsInt(),
-        Mic = fields["mic"].AsBool(),
-        Buffer = fields["buffer"].AsString(),
-    };
+        var state = new ControlState();
+        if (fields.TryGetValue("facing", out var facing)) state.Facing = facing.AsString();
+        if (fields.TryGetValue("torch", out var torch)) state.Torch = torch.AsBool();
+        if (fields.TryGetValue("rotation", out var rotation)) state.Rotation = rotation.AsInt();
+        if (fields.TryGetValue("zoom", out var zoom)) state.Zoom = zoom.AsDouble();
+        if (fields.TryGetValue("ev", out var ev)) state.Ev = ev.AsDouble();
+        if (fields.TryGetValue("wb", out var wb)) state.WhiteBalance = wb.AsString();
+        if (fields.TryGetValue("preset", out var preset)) state.Preset = preset.AsString();
+        if (fields.TryGetValue("width", out var width)) state.Width = width.AsInt();
+        if (fields.TryGetValue("height", out var height)) state.Height = height.AsInt();
+        if (fields.TryGetValue("fps", out var fps)) state.Fps = fps.AsInt();
+        if (fields.TryGetValue("jpegQuality", out var quality)) state.JpegQuality = quality.AsInt();
+        if (fields.TryGetValue("mic", out var mic)) state.Mic = mic.AsBool();
+        if (fields.TryGetValue("buffer", out var buffer)) state.Buffer = buffer.AsString();
+        if (fields.TryGetValue("mirror", out var mirror)) state.Mirror = mirror.AsBool();
+        return state;
+    }
 }
 
 public static class FrameCodec
@@ -112,6 +118,7 @@ public static class FrameCodec
             ("type", "set"),
             ("facing", state.Facing),
             ("torch", state.Torch),
+            ("rotation", state.Rotation),
             ("zoom", state.Zoom),
             ("ev", state.Ev),
             ("wb", state.WhiteBalance),
@@ -121,7 +128,8 @@ public static class FrameCodec
             ("fps", state.Fps),
             ("jpegQuality", state.JpegQuality),
             ("mic", state.Mic),
-            ("buffer", state.Buffer)));
+            ("buffer", state.Buffer),
+            ("mirror", state.Mirror)));
 
     public static byte[] EncodeVideo(long ptsUs, int width, int height, byte[] jpeg)
     {

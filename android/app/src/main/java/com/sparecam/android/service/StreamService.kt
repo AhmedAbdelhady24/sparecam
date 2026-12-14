@@ -11,6 +11,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.os.BatteryManager
 import android.os.Binder
@@ -20,6 +22,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import android.util.Range
 import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraControl
@@ -91,6 +94,8 @@ class StreamService : Service() {
     private val smoothQueue = ArrayBlockingQueue<PendingFrame>(3)
     private val writeLock = Any()
     private val sendLock = Object()
+    private val encodeLock = Object()
+    private var encodeJob: EncodeJob? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val random = SecureRandom()
 
@@ -99,6 +104,7 @@ class StreamService : Service() {
 
     @Volatile var surfaceProvider: Preview.SurfaceProvider? = null
         set(value) {
+            if (field === value) return
             field = value
             if (running.get()) main.post { bindCamera() }
         }
@@ -112,6 +118,7 @@ class StreamService : Service() {
     private var acceptThread: Thread? = null
     private var beaconThread: Thread? = null
     private var senderThread: Thread? = null
+    private var encoderThread: Thread? = null
     private var watchdogThread: Thread? = null
     private var audioThread: Thread? = null
 
@@ -175,6 +182,7 @@ class StreamService : Service() {
         acceptThread = Thread({ acceptLoop(server) }, "sparecam-accept").also { it.start() }
         beaconThread = Thread({ beaconLoop() }, "sparecam-beacon").also { it.start() }
         senderThread = Thread({ senderLoop() }, "sparecam-send").also { it.start() }
+        encoderThread = Thread({ encoderLoop() }, "sparecam-jpeg").also { it.start() }
         watchdogThread = Thread({ watchdogLoop() }, "sparecam-watch").also { it.start() }
         main.post { bindCamera() }
         restartAudio()
@@ -190,6 +198,7 @@ class StreamService : Service() {
         }
         serverSocket = null
         synchronized(sendLock) { sendLock.notifyAll() }
+        synchronized(encodeLock) { encodeLock.notifyAll() }
         main.post {
             provider?.unbindAll()
             camera = null
@@ -260,7 +269,9 @@ class StreamService : Service() {
             val hello = readMessage(input) as? StreamMessage.Hello
             val pairing = hello?.fields?.get("pairing")?.asString()
             val role = hello?.fields?.get("role")?.asString()
-            if (role != "desktop" || pairing != _state.value.pairingCode) {
+            val fromUsb = socket.inetAddress?.isLoopbackAddress == true
+            val codeOk = pairing == _state.value.pairingCode
+            if (role != "desktop" || (!fromUsb && !codeOk)) {
                 writeFrame(FrameCodec.encodePairReject("bad-code"))
                 return
             }
@@ -274,23 +285,34 @@ class StreamService : Service() {
                     audio = control.mic,
                 ),
             )
+            writeFrame(FrameCodec.encodeControl(control))
             _state.value = _state.value.copy(clientConnected = true, status = "Computer connected")
             while (running.get() && clientConnected.get()) {
-                when (val message = readMessage(input)) {
+                val message = try {
+                    readMessage(input)
+                } catch (error: Exception) {
+                    Log.e("SpareCam", "read ended: ${error.javaClass.simpleName}: ${error.message}")
+                    break
+                }
+                when (message) {
                     is StreamMessage.Control -> {
                         lastRxMs.set(System.currentTimeMillis())
-                        val next = ControlState.fromJson(message.fields)
-                        main.post { updateControl(next, fromNetwork = true) }
+                        try {
+                            val next = ControlState.fromJson(message.fields)
+                            main.post { updateControl(next, fromNetwork = true) }
+                        } catch (_: Exception) {
+                        }
                     }
                     is StreamMessage.Ping -> {
                         lastRxMs.set(System.currentTimeMillis())
                         writeFrame(FrameCodec.encodePong())
                     }
                     is StreamMessage.Pong -> lastRxMs.set(System.currentTimeMillis())
-                    else -> break
+                    else -> Unit
                 }
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            Log.e("SpareCam", "client ended: ${error.javaClass.simpleName}: ${error.message}")
         } finally {
             clientConnected.set(false)
             closeClient()
@@ -335,6 +357,7 @@ class StreamService : Service() {
             if (!running.get()) break
             _state.update { it.copy(ip = localIpv4(), usbConnected = usbPlugged(), deviceName = deviceName()) }
             if (clientConnected.get() && System.currentTimeMillis() - lastRxMs.get() > 6000) {
+                Log.e("SpareCam", "watchdog: no desktop traffic for ${System.currentTimeMillis() - lastRxMs.get()} ms")
                 closeClient()
             }
         }
@@ -396,8 +419,6 @@ class StreamService : Service() {
                     ),
                 )
                 .build()
-            val preview = Preview.Builder().setResolutionSelector(resolution).build()
-            surfaceProvider?.let { preview.setSurfaceProvider(it) }
             val analysisBuilder = ImageAnalysis.Builder()
                 .setResolutionSelector(resolution)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -405,14 +426,26 @@ class StreamService : Service() {
             try {
                 Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
                     CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                    Range(minOf(15, control.fps), control.fps),
+                    fpsRange(control.facing == "front", control.fps),
                 )
             } catch (_: Exception) {
             }
             val analysis = analysisBuilder.build()
             analysis.setAnalyzer(analysisExecutor, ::onImage)
+            val previewSurface = surfaceProvider
+            val preview = if (previewSurface == null) {
+                null
+            } else {
+                Preview.Builder().setResolutionSelector(resolution).build().also {
+                    it.setSurfaceProvider(previewSurface)
+                }
+            }
             try {
-                camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                camera = if (preview == null) {
+                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, analysis)
+                } else {
+                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                }
                 applyLiveControls()
                 _state.value = _state.value.copy(
                     maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 8f,
@@ -424,6 +457,23 @@ class StreamService : Service() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun fpsRange(front: Boolean, fps: Int): Range<Int> {
+        val fallback = Range(fps, fps)
+        val manager = getSystemService(CameraManager::class.java) ?: return fallback
+        val facing = if (front) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+        val ranges = manager.cameraIdList.firstNotNullOfOrNull { id ->
+            val chars = manager.getCameraCharacteristics(id)
+            if (chars.get(CameraCharacteristics.LENS_FACING) != facing) {
+                null
+            } else {
+                chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList()
+            }
+        } ?: return fallback
+        val fixed = ranges.filter { it.lower == it.upper && it.upper >= fps }.minByOrNull { it.lower }
+        if (fixed != null) return fixed
+        return ranges.filter { it.upper >= fps }.maxByOrNull { it.lower } ?: fallback
+    }
+
     private fun onImage(image: androidx.camera.core.ImageProxy) {
         try {
             val control = _state.value.control
@@ -432,20 +482,60 @@ class StreamService : Service() {
             if (now - lastFrameNs < minDelta) return
             lastFrameNs = now
             val media = image.image ?: return
-            val (jpeg, width, height) = Yuv.imageToJpeg(media, image.imageInfo.rotationDegrees, control.jpegQuality)
-            val pending = PendingFrame(System.currentTimeMillis() * 1000, width, height, jpeg)
-            if (control.buffer == "smooth") {
-                if (!smoothQueue.offer(pending)) {
-                    smoothQueue.poll()
-                    smoothQueue.offer(pending)
-                }
-            } else {
-                latestFrame.set(pending)
-                synchronized(sendLock) { sendLock.notifyAll() }
+            val rotation = (image.imageInfo.rotationDegrees + control.normalizedRotation()) % 360
+            val job = EncodeJob(
+                nv21 = Yuv.yuv420ToNv21(media),
+                width = media.width,
+                height = media.height,
+                rotation = rotation,
+                quality = control.jpegQuality,
+                mirror = control.mirror,
+                smooth = control.buffer == "smooth",
+                ptsUs = System.currentTimeMillis() * 1000,
+            )
+            synchronized(encodeLock) {
+                encodeJob = job
+                encodeLock.notifyAll()
             }
         } catch (_: Exception) {
         } finally {
             image.close()
+        }
+    }
+
+    // ponytail: one encoder, newest frame only. A slow 1080p jpeg must not stall the camera.
+    private fun encoderLoop() {
+        while (true) {
+            val job = synchronized(encodeLock) {
+                while (running.get() && encodeJob == null) {
+                    encodeLock.wait(200)
+                }
+                if (!running.get()) return
+                val next = encodeJob
+                encodeJob = null
+                next
+            } ?: continue
+            try {
+                val (jpeg, width, height) = Yuv.nv21ToJpeg(
+                    job.nv21,
+                    job.width,
+                    job.height,
+                    job.rotation,
+                    job.quality,
+                    job.mirror,
+                )
+                val pending = PendingFrame(job.ptsUs, width, height, jpeg)
+                if (job.smooth) {
+                    if (!smoothQueue.offer(pending)) {
+                        smoothQueue.poll()
+                        smoothQueue.offer(pending)
+                    }
+                } else {
+                    latestFrame.set(pending)
+                    synchronized(sendLock) { sendLock.notifyAll() }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -458,8 +548,9 @@ class StreamService : Service() {
         val max = zoom?.maxZoomRatio ?: 8f
         val min = zoom?.minZoomRatio ?: 1f
         active.cameraControl.setZoomRatio(control.zoom.toFloat().coerceIn(min, max))
+        val led = control.facing == "back" && control.torch
         if (active.cameraInfo.hasFlashUnit()) {
-            active.cameraControl.enableTorch(control.torch)
+            active.cameraControl.enableTorch(led)
         }
         val exposure = active.cameraInfo.exposureState
         val step = exposure.exposureCompensationStep.toFloat()
@@ -535,13 +626,21 @@ class StreamService : Service() {
         }
     }
 
+    private val socketWriter = Executors.newSingleThreadExecutor()
+
     private fun writeFrame(bytes: ByteArray) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            socketWriter.execute { writeFrame(bytes) }
+            return
+        }
         val output = clientOut ?: return
         synchronized(writeLock) {
+            val current = clientOut ?: return@synchronized
             try {
-                output.write(bytes)
-                output.flush()
-            } catch (_: Exception) {
+                current.write(bytes)
+                current.flush()
+            } catch (error: Exception) {
+                Log.e("SpareCam", "writeFrame: ${error.javaClass.simpleName}: ${error.message}")
                 closeClient()
             }
         }
@@ -599,7 +698,8 @@ class StreamService : Service() {
     private fun usbPlugged(): Boolean {
         val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        return plugged == BatteryManager.BATTERY_PLUGGED_USB
+        val cable = BatteryManager.BATTERY_PLUGGED_USB or BatteryManager.BATTERY_PLUGGED_AC
+        return (plugged and cable) != 0
     }
 
     private fun localIpv4(): String {
@@ -661,6 +761,17 @@ class StreamService : Service() {
     }
 
     private data class PendingFrame(val ptsUs: Long, val width: Int, val height: Int, val jpeg: ByteArray)
+
+    private data class EncodeJob(
+        val nv21: ByteArray,
+        val width: Int,
+        val height: Int,
+        val rotation: Int,
+        val quality: Int,
+        val mirror: Boolean,
+        val smooth: Boolean,
+        val ptsUs: Long,
+    )
 
     private class ServiceLifecycleOwner : LifecycleOwner {
         private val registry = LifecycleRegistry(this)

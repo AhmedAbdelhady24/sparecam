@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -23,6 +24,7 @@ sealed class PhoneSession : IDisposable
     private Thread? _readThread;
     private readonly object _write = new();
     private volatile bool _paired;
+    private bool _overUsb;
     private int _generation;
 
     public PhoneSession(SynchronizationContext ui) => _ui = ui;
@@ -44,7 +46,7 @@ sealed class PhoneSession : IDisposable
             _beacon.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             _beacon.Client.Bind(new IPEndPoint(IPAddress.Any, 4748));
             _beacon.BeginReceive(OnBeacon, null);
-            PostStatus("Listening for phones on the network.");
+            PostStatus("Disconnected");
         }
         catch (Exception error)
         {
@@ -52,10 +54,12 @@ sealed class PhoneSession : IDisposable
         }
     }
 
-    public void Connect(string host, string pairingCode)
+    public void Connect(string host, string pairingCode, bool overUsb = false)
     {
-        Disconnect();
+        CloseLink();
+        _overUsb = overUsb;
         var generation = ++_generation;
+        PostStatus(overUsb ? "Connecting · USB" : "Connecting · Wi-Fi");
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try
@@ -70,9 +74,9 @@ sealed class PhoneSession : IDisposable
                 }
                 _client = client;
                 _stream = client.GetStream();
-                _stream.ReadTimeout = 6000;
+                _stream.ReadTimeout = System.Threading.Timeout.Infinite;
                 Write(FrameCodec.EncodeHelloDesktop("SpareCam", pairingCode.Trim()));
-                PostStatus("Connected. Waiting for the phone to accept the code.");
+                PostStatus(overUsb ? "Connecting · USB" : "Connecting · Wi-Fi");
                 _readThread = new Thread(() => ReadLoop(generation)) { IsBackground = true, Name = "sparecam-read" };
                 _readThread.Start();
             }
@@ -83,23 +87,37 @@ sealed class PhoneSession : IDisposable
         });
     }
 
-    public void ConnectUsb(string pairingCode)
+    public void ConnectUsb()
     {
         PostStatus("Forwarding USB port 4747…");
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try
             {
-                var devices = RunAdb("devices");
-                if (!devices.Contains("\tdevice"))
+                var adb = AdbPath();
+                if (adb == null)
                 {
-                    PostStatus(devices.Contains("unauthorized")
-                        ? "The phone has not allowed USB debugging yet."
-                        : "No phone is visible to adb. Turn on USB debugging, accept the prompt, and install platform-tools.");
+                    PostStatus("SpareCam cannot find adb. Install Android platform-tools. It is usually in %LOCALAPPDATA%\\Android\\Sdk\\platform-tools.");
                     return;
                 }
-                RunAdb("forward tcp:4747 tcp:4747");
-                _ui.Post(_ => Connect("127.0.0.1", pairingCode), null);
+                var devices = RunAdb(adb, "devices -l");
+                var serial = PreferredSerial(devices);
+                if (serial == null)
+                {
+                    PostStatus(devices.Contains("unauthorized")
+                        ? "The phone has not allowed USB debugging yet. Tap Allow on the phone."
+                        : "No phone is visible to adb. Turn on USB debugging and accept the prompt.");
+                    return;
+                }
+                RunAdb(adb, "forward --remove-all");
+                var forwarded = RunAdb(adb, "-s " + serial + " forward tcp:4747 tcp:4747").Trim();
+                if (forwarded.Length > 0 && forwarded != "4747")
+                {
+                    PostStatus("USB forward failed: " + forwarded);
+                    return;
+                }
+                PostStatus("Connecting · USB");
+                _ui.Post(_ => Connect("127.0.0.1", "", true), null);
             }
             catch (Exception error)
             {
@@ -123,8 +141,16 @@ sealed class PhoneSession : IDisposable
 
     public void Disconnect()
     {
+        CloseLink();
+        PostStatus("Disconnected");
+        _ui.Post(_ => PairingChanged?.Invoke(false), null);
+    }
+
+    private void CloseLink()
+    {
         _generation++;
         _paired = false;
+        _overUsb = false;
         try
         {
             _client?.Close();
@@ -135,7 +161,6 @@ sealed class PhoneSession : IDisposable
         }
         _client = null;
         _stream = null;
-        _ui.Post(_ => PairingChanged?.Invoke(false), null);
     }
 
     public void Dispose()
@@ -168,7 +193,7 @@ sealed class PhoneSession : IDisposable
             if (generation == _generation)
             {
                 _paired = false;
-                PostStatus(error is IOException ? "The phone disconnected." : error.Message);
+                PostStatus(error is IOException ? "Disconnected" : error.Message);
                 _ui.Post(_ => PairingChanged?.Invoke(false), null);
             }
         }
@@ -180,7 +205,7 @@ sealed class PhoneSession : IDisposable
         {
             case StreamMessage.Hello hello:
                 _paired = true;
-                PostStatus("Paired with " + hello.Fields["name"].AsString() + ".");
+                PostStatus(_overUsb ? "Connected · USB" : "Connected · Wi-Fi");
                 _ui.Post(_ => PairingChanged?.Invoke(true), null);
                 break;
             case StreamMessage.Video video:
@@ -190,15 +215,23 @@ sealed class PhoneSession : IDisposable
                 _ui.Post(_ => Audio?.Invoke(audio.Pcm), null);
                 break;
             case StreamMessage.Control control:
-                var state = ControlState.FromJson(control.Fields);
-                _ui.Post(_ => RemoteControl?.Invoke(state), null);
+                try
+                {
+                    var state = ControlState.FromJson(control.Fields);
+                    _ui.Post(_ => RemoteControl?.Invoke(state), null);
+                }
+                catch
+                {
+                    // A bad control must not drop the camera stream.
+                }
                 break;
             case StreamMessage.Ping:
                 Write(FrameCodec.EncodePong());
                 break;
             case StreamMessage.PairReject reject:
                 PostStatus(reject.Reason == "busy" ? "The phone is already paired with another computer." : "The pairing code was rejected.");
-                Disconnect();
+                CloseLink();
+                _ui.Post(_ => PairingChanged?.Invoke(false), null);
                 break;
         }
     }
@@ -270,16 +303,47 @@ sealed class PhoneSession : IDisposable
 
     private void PostStatus(string text) => _ui.Post(_ => Status?.Invoke(text), null);
 
-    private static string RunAdb(string args)
+    private static string? PreferredSerial(string listing)
     {
-        var start = new ProcessStartInfo("adb", args)
+        var online = listing.Split('\n')
+            .Select(line => line.TrimEnd())
+            .Where(line => line.Contains("\tdevice") || line.Contains(" device"))
+            .Where(line => !line.StartsWith("List of"))
+            .ToList();
+        var usb = online.Where(line => line.Contains("usb:")).ToList();
+        var chosen = usb.FirstOrDefault() ?? (online.Count == 1 ? online[0] : null);
+        if (chosen == null) return null;
+        return chosen.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+    }
+
+    private static string? AdbPath()
+    {
+        var candidates = new List<string>();
+        foreach (var key in new[] { "ANDROID_HOME", "ANDROID_SDK_ROOT" })
+        {
+            var root = Environment.GetEnvironmentVariable(key);
+            if (!string.IsNullOrEmpty(root)) candidates.Add(Path.Combine(root, "platform-tools", "adb.exe"));
+        }
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        candidates.Add(Path.Combine(local, "Android", "Sdk", "platform-tools", "adb.exe"));
+        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (var dir in path.Split(Path.PathSeparator))
+        {
+            if (dir.Length > 0) candidates.Add(Path.Combine(dir, "adb.exe"));
+        }
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static string RunAdb(string adb, string args)
+    {
+        var start = new ProcessStartInfo(adb, args)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("adb is not on PATH. Install Android platform-tools.");
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("adb failed to start.");
         var stdout = process.StandardOutput.ReadToEnd();
         var stderr = process.StandardError.ReadToEnd();
         process.WaitForExit(8000);

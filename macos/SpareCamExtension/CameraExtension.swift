@@ -62,7 +62,8 @@ final class SpareCamDeviceSource: NSObject, CMIOExtensionDeviceSource {
     func deviceProperties(forProperties properties: Set<CMIOExtensionProperty>) throws -> CMIOExtensionDeviceProperties {
         let values = CMIOExtensionDeviceProperties(dictionary: [:])
         if properties.contains(.deviceTransportType) {
-            values.transportType = CMIOExtensionDevice.TransportType.virtual.rawValue
+            // kIOAudioDeviceTransportTypeVirtual ('virt') — CMIOExtensionDevice.TransportType was removed.
+            values.transportType = 0x7669_7274
         }
         if properties.contains(.deviceModel) {
             values.model = "SpareCam"

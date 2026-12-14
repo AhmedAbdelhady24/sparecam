@@ -12,7 +12,7 @@
     <Window.Resources>
         <Style TargetType="Button">
             <Setter Property="Background" Value="{StaticResource Accent}" />
-            <Setter Property="Foreground" Value="#FF00332E" />
+            <Setter Property="Foreground" Value="{StaticResource OnAccent}" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Padding" Value="16,10" />
             <Setter Property="BorderThickness" Value="0" />
@@ -28,15 +28,19 @@
             </Setter>
         </Style>
         <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#FF1C3330" />
+            <Setter Property="Background" Value="{StaticResource GhostFill}" />
+            <Setter Property="Foreground" Value="{StaticResource Foam}" />
+        </Style>
+        <Style x:Key="Raised" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="{StaticResource RaisedFill}" />
             <Setter Property="Foreground" Value="{StaticResource Foam}" />
         </Style>
         <Style TargetType="TextBox">
-            <Setter Property="Background" Value="#FF0C1917" />
+            <Setter Property="Background" Value="{StaticResource Field}" />
             <Setter Property="Foreground" Value="{StaticResource Foam}" />
-            <Setter Property="BorderBrush" Value="#FF2A4743" />
+            <Setter Property="BorderBrush" Value="{StaticResource Stroke}" />
             <Setter Property="Padding" Value="10,8" />
-            <Setter Property="CaretBrush" Value="{StaticResource Accent}" />
+            <Setter Property="CaretBrush" Value="{StaticResource Foam}" />
         </Style>
     </Window.Resources>
     <Grid Margin="24">
@@ -65,32 +69,47 @@
         </DockPanel>
         <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <Border Background="{StaticResource Card}" CornerRadius="22" Padding="18" Margin="0,0,0,12">
+                <UniformGrid Columns="3" Margin="0,0,0,12">
+                    <Button x:Name="ConnectTab" Content="Connect" Style="{StaticResource Raised}" Margin="0,0,6,0" Click="ShowConnect_Click" />
+                    <Button x:Name="CameraTab" Content="Camera" Style="{StaticResource Ghost}" Margin="6,0" Click="ShowCamera_Click" />
+                    <Button x:Name="StreamTab" Content="Stream" Style="{StaticResource Ghost}" Margin="6,0,0,0" Click="ShowStream_Click" />
+                </UniformGrid>
+                <StackPanel x:Name="ConnectPage" Margin="0,0,0,12">
+                <TextBlock x:Name="Status" Text="Disconnected" FontWeight="SemiBold" Margin="0,0,0,8" Foreground="{StaticResource Muted}" />
+                <Border Background="{StaticResource Card}" CornerRadius="22" Padding="18">
                     <StackPanel>
-                        <TextBlock Text="Connection" FontSize="22" FontWeight="SemiBold" />
-                        <TextBlock x:Name="Status" Text="Looking for phones…" Margin="0,8,0,8" TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
-                        <ListBox x:Name="Phones" DisplayMemberPath="Label" Height="88" Background="#FF0C1917" Foreground="{StaticResource Foam}" BorderThickness="0" />
-                        <TextBlock Text="Address" Margin="0,10,0,4" />
-                        <TextBox x:Name="Address" />
-                        <TextBlock Text="Pairing code" Margin="0,10,0,4" />
-                        <TextBox x:Name="Pairing" FontFamily="Consolas" FontSize="22" />
-                        <UniformGrid Columns="2" Margin="0,12,0,0">
-                            <Button Content="Connect" Margin="0,0,6,0" Click="Connect_Click" />
-                            <Button Content="USB" Style="{StaticResource Ghost}" Margin="6,0,0,0" Click="Usb_Click" />
+                        <TextBlock Text="Connection" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,8" />
+                        <UniformGrid Columns="2" Margin="0,4,0,8">
+                            <Button x:Name="UsbTab" Content="USB" Style="{StaticResource Raised}" Margin="0,0,6,0" Click="ShowUsb_Click" />
+                            <Button x:Name="WifiTab" Content="Wi-Fi" Style="{StaticResource Ghost}" Margin="6,0,0,0" Click="ShowWifi_Click" />
                         </UniformGrid>
-                        <Button Content="Disconnect" Style="{StaticResource Ghost}" Margin="0,8,0,0" Click="Disconnect_Click" />
+                        <StackPanel x:Name="UsbLink">
+                            <TextBlock Text="Cable and USB debugging. No code." TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
+                        </StackPanel>
+                        <StackPanel x:Name="WifiLink" Visibility="Collapsed">
+                            <TextBlock Text="Same network, plus the 6-digit code on the phone." TextWrapping="Wrap" Foreground="{StaticResource Muted}" />
+                            <ListBox x:Name="Phones" DisplayMemberPath="Label" Height="88" Margin="0,8,0,0" Background="{StaticResource Field}" Foreground="{StaticResource Foam}" BorderThickness="0" />
+                            <TextBlock Text="Address" Margin="0,10,0,4" />
+                            <TextBox x:Name="Address" />
+                            <TextBlock Text="Wi-Fi code" Margin="0,10,0,4" />
+                            <TextBox x:Name="Pairing" FontFamily="Consolas" FontSize="22" />
+                        </StackPanel>
                         <Button Content="Register camera as administrator" Style="{StaticResource Ghost}" Margin="0,8,0,0" Click="Admin_Click" />
                         <TextBlock x:Name="Latency" Text="Delay —" Margin="0,10,0,0" />
                     </StackPanel>
                 </Border>
-                <Border Background="{StaticResource Card}" CornerRadius="22" Padding="18">
+                <Button x:Name="LinkAction" Content="Connect USB" Margin="0,12,0,0" Click="LinkAction_Click" />
+                </StackPanel>
+                <Border x:Name="CameraPage" Background="{StaticResource Card}" CornerRadius="22" Padding="18" Visibility="Collapsed">
                     <StackPanel>
                         <TextBlock Text="Camera" FontSize="22" FontWeight="SemiBold" />
                         <TextBlock Text="Preset" Margin="0,10,0,4" />
                         <ComboBox x:Name="Preset" SelectionChanged="Control_Changed" />
                         <TextBlock Text="Lens" Margin="0,10,0,4" />
                         <ComboBox x:Name="Facing" SelectionChanged="Control_Changed" />
-                        <CheckBox x:Name="Torch" Content="Torch" Margin="0,10,0,0" Foreground="{StaticResource Foam}" Checked="Control_Changed" Unchecked="Control_Changed" />
+                        <CheckBox x:Name="Torch" Content="Light" Margin="0,10,0,0" Foreground="{StaticResource Foam}" Checked="Control_Changed" Unchecked="Control_Changed" />
+                        <TextBlock Text="Rotation" Margin="0,10,0,4" />
+                        <ComboBox x:Name="Rotation" SelectionChanged="Control_Changed" />
                         <CheckBox x:Name="Mic" Content="Microphone" Margin="0,6,0,0" Foreground="{StaticResource Foam}" IsChecked="True" Checked="Control_Changed" Unchecked="Control_Changed" />
                         <TextBlock x:Name="ZoomLabel" Text="Zoom 1.0" Margin="0,10,0,4" />
                         <Slider x:Name="Zoom" Minimum="1" Maximum="8" Value="1" TickFrequency="0.1" IsSnapToTickEnabled="True" ValueChanged="Control_Changed" />
@@ -98,6 +117,11 @@
                         <Slider x:Name="Exposure" Minimum="-2" Maximum="2" Value="0" TickFrequency="0.1" IsSnapToTickEnabled="True" ValueChanged="Control_Changed" />
                         <TextBlock Text="White balance" Margin="0,4,0,4" />
                         <ComboBox x:Name="WhiteBalance" SelectionChanged="Control_Changed" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="StreamPage" Background="{StaticResource Card}" CornerRadius="22" Padding="18" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Text="Stream" FontSize="22" FontWeight="SemiBold" />
                         <TextBlock Text="Resolution" Margin="0,10,0,4" />
                         <ComboBox x:Name="Resolution" SelectionChanged="Control_Changed" />
                         <TextBlock Text="Frames per second" Margin="0,10,0,4" />

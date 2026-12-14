@@ -15,6 +15,7 @@
 		A10000000000000000000027 /* Protocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000C; };
 		A10000000000000000000028 /* CameraExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010; };
 		A10000000000000000000029 /* SpareCamExtension.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A1000000000000000000002A /* SpareCam.icns in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -56,7 +57,19 @@
 		A10000000000000000000010 /* CameraExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpareCamExtension/CameraExtension.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = SpareCamExtension/Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000012 /* SpareCamExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SpareCamExtension/SpareCamExtension.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000013 /* SpareCam.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = SpareCam/Resources/SpareCam.icns; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A10000000000000000000044 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1000000000000000000002A /* SpareCam.icns in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A10000000000000000000042 /* Frameworks */ = {
@@ -88,6 +101,7 @@
 				A1000000000000000000000C /* Protocol.swift */,
 				A1000000000000000000000D /* Info.plist */,
 				A1000000000000000000000E /* SpareCam.entitlements */,
+				A10000000000000000000013 /* SpareCam.icns */,
 				A10000000000000000000010 /* CameraExtension.swift */,
 				A10000000000000000000011 /* Info.plist */,
 				A10000000000000000000012 /* SpareCamExtension.entitlements */,
@@ -113,6 +127,7 @@
 			buildPhases = (
 				A10000000000000000000040 /* Sources */,
 				A10000000000000000000042 /* Frameworks */,
+				A10000000000000000000044 /* Resources */,
 				A10000000000000000000045 /* Embed System Extensions */,
 			);
 			buildRules = (

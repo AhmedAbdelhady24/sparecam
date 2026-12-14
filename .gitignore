@@ -19,6 +19,7 @@ android/.gradle/
 windows/**/bin/
 windows/**/obj/
 macos/build/
+dist/
 *.swp
 __pycache__/
 *.pyc

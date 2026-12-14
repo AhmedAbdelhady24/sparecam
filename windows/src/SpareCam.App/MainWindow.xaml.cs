@@ -19,7 +19,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _session = new PhoneSession(new DispatcherSynchronizationContext(Dispatcher));
-        _session.Status += text => Status.Text = text;
+        _session.Status += text =>
+        {
+            Status.Text = text;
+            Status.Foreground = text.StartsWith("Connected ")
+                ? (System.Windows.Media.Brush)FindResource("Foam")
+                : (System.Windows.Media.Brush)FindResource("Muted");
+        };
         _session.PhonesChanged += phones =>
         {
             Phones.ItemsSource = phones;
@@ -39,6 +45,22 @@ public partial class MainWindow : Window
                 Address.Text = phone.Address;
             }
         };
+    }
+
+    private void ShowConnect_Click(object sender, RoutedEventArgs e) => ShowPage(ConnectPage);
+
+    private void ShowCamera_Click(object sender, RoutedEventArgs e) => ShowPage(CameraPage);
+
+    private void ShowStream_Click(object sender, RoutedEventArgs e) => ShowPage(StreamPage);
+
+    private void ShowPage(UIElement page)
+    {
+        ConnectPage.Visibility = page == ConnectPage ? Visibility.Visible : Visibility.Collapsed;
+        CameraPage.Visibility = page == CameraPage ? Visibility.Visible : Visibility.Collapsed;
+        StreamPage.Visibility = page == StreamPage ? Visibility.Visible : Visibility.Collapsed;
+        ConnectTab.Style = (Style)FindResource(page == ConnectPage ? "Raised" : "Ghost");
+        CameraTab.Style = (Style)FindResource(page == CameraPage ? "Raised" : "Ghost");
+        StreamTab.Style = (Style)FindResource(page == StreamPage ? "Raised" : "Ghost");
     }
 
     private void Startup()
@@ -84,6 +106,7 @@ public partial class MainWindow : Window
         Resolution.ItemsSource = new[] { "480p", "720p", "1080p" };
         Fps.ItemsSource = new[] { "15", "24", "30" };
         BufferMode.ItemsSource = new[] { "latest", "smooth" };
+        Rotation.ItemsSource = new[] { "0", "90", "180", "270" };
     }
 
     private void ApplyStateToControls()
@@ -100,6 +123,7 @@ public partial class MainWindow : Window
         Fps.SelectedItem = _control.Fps.ToString();
         Quality.Value = _control.JpegQuality;
         BufferMode.SelectedItem = _control.Buffer;
+        Rotation.SelectedItem = _control.Rotation.ToString();
         ZoomLabel.Text = "Zoom " + _control.Zoom.ToString("0.0");
         EvLabel.Text = "Exposure " + _control.Ev.ToString("0.0");
         QualityLabel.Text = "JPEG quality " + _control.JpegQuality;
@@ -147,6 +171,7 @@ public partial class MainWindow : Window
     {
         _control.Facing = state.Facing;
         _control.Torch = state.Torch;
+        _control.Rotation = state.Rotation;
         _control.Zoom = state.Zoom;
         _control.Ev = state.Ev;
         _control.WhiteBalance = state.WhiteBalance;
@@ -165,17 +190,47 @@ public partial class MainWindow : Window
         _paired = paired;
         if (paired)
         {
-            PushControl();
             AudioRoute_Changed(this, new RoutedEventArgs());
         }
         else
         {
             _audio.Stop();
         }
+        RefreshLinkAction();
     }
 
-    private void Connect_Click(object sender, RoutedEventArgs e)
+    private void ShowUsb_Click(object sender, RoutedEventArgs e) => ShowLink(usb: true);
+
+    private void ShowWifi_Click(object sender, RoutedEventArgs e) => ShowLink(usb: false);
+
+    private void ShowLink(bool usb)
     {
+        UsbLink.Visibility = usb ? Visibility.Visible : Visibility.Collapsed;
+        WifiLink.Visibility = usb ? Visibility.Collapsed : Visibility.Visible;
+        UsbTab.Style = (Style)FindResource(usb ? "Raised" : "Ghost");
+        WifiTab.Style = (Style)FindResource(usb ? "Ghost" : "Raised");
+        RefreshLinkAction();
+    }
+
+    private void RefreshLinkAction()
+    {
+        LinkAction.Content = _paired
+            ? "Disconnect"
+            : UsbLink.Visibility == Visibility.Visible ? "Connect USB" : "Connect Wi-Fi";
+    }
+
+    private void LinkAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (_paired)
+        {
+            _session.Disconnect();
+            return;
+        }
+        if (UsbLink.Visibility == Visibility.Visible)
+        {
+            _session.ConnectUsb();
+            return;
+        }
         if (string.IsNullOrWhiteSpace(Address.Text) || Pairing.Text.Trim().Length != 6)
         {
             Status.Text = "Enter the phone’s address and the 6-digit code on its screen.";
@@ -183,18 +238,6 @@ public partial class MainWindow : Window
         }
         _session.Connect(Address.Text, Pairing.Text);
     }
-
-    private void Usb_Click(object sender, RoutedEventArgs e)
-    {
-        if (Pairing.Text.Trim().Length != 6)
-        {
-            Status.Text = "Enter the 6-digit code from the phone, then connect USB.";
-            return;
-        }
-        _session.ConnectUsb(Pairing.Text);
-    }
-
-    private void Disconnect_Click(object sender, RoutedEventArgs e) => _session.Disconnect();
 
     private void Control_Changed(object sender, RoutedEventArgs e)
     {
@@ -225,7 +268,8 @@ public partial class MainWindow : Window
             ApplyStateToControls();
         }
         _control.Facing = Facing.SelectedItem as string ?? "back";
-        _control.Torch = Torch.IsChecked == true && _control.Facing == "back";
+        _control.Torch = Torch.IsChecked == true;
+        _control.Rotation = int.TryParse(Rotation.SelectedItem as string, out var rotation) ? rotation : 0;
         _control.Mic = Mic.IsChecked == true;
         _control.Zoom = Math.Round(Zoom.Value, 1);
         _control.Ev = Math.Round(Exposure.Value, 1);

@@ -11,6 +11,9 @@ add_library(SpareCamSource SHARED
   SpareCamSource.def
 )
 
+# Match DllImport("SpareCam.Source.dll") in the WPF host.
+set_target_properties(SpareCamSource PROPERTIES OUTPUT_NAME "SpareCam.Source")
+
 target_compile_features(SpareCamSource PRIVATE cxx_std_17)
 target_compile_definitions(SpareCamSource PRIVATE UNICODE _UNICODE)
 target_link_libraries(SpareCamSource PRIVATE

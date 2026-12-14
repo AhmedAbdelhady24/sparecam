@@ -32,6 +32,7 @@ sealed class StreamMessage {
 data class ControlState(
     var facing: String = "back",
     var torch: Boolean = false,
+    var rotation: Int = 0,
     var zoom: Double = 1.0,
     var ev: Double = 0.0,
     var whiteBalance: String = "auto",
@@ -42,7 +43,13 @@ data class ControlState(
     var jpegQuality: Int = 60,
     var mic: Boolean = true,
     var buffer: String = "latest",
+    var mirror: Boolean = false,
 ) {
+    fun normalizedRotation(): Int {
+        val degrees = ((rotation % 360) + 360) % 360
+        return if (degrees == 90 || degrees == 180 || degrees == 270) degrees else 0
+    }
+
     fun applyPreset() {
         when (preset) {
             "latency" -> {
@@ -57,7 +64,7 @@ data class ControlState(
                 height = 1080
                 fps = 30
                 jpegQuality = 80
-                buffer = "smooth"
+                buffer = "latest"
             }
             else -> {
                 preset = "balanced"
@@ -74,6 +81,7 @@ data class ControlState(
         "type" to "set",
         "facing" to facing,
         "torch" to torch,
+        "rotation" to normalizedRotation(),
         "zoom" to zoom,
         "ev" to ev,
         "wb" to whiteBalance,
@@ -84,23 +92,28 @@ data class ControlState(
         "jpegQuality" to jpegQuality,
         "mic" to mic,
         "buffer" to buffer,
+        "mirror" to mirror,
     )
 
     companion object {
-        fun fromJson(fields: Map<String, JsonValue>) = ControlState(
-            facing = fields.getValue("facing").asString(),
-            torch = fields.getValue("torch").asBool(),
-            zoom = fields.getValue("zoom").asDouble(),
-            ev = fields.getValue("ev").asDouble(),
-            whiteBalance = fields.getValue("wb").asString(),
-            preset = fields.getValue("preset").asString(),
-            width = fields.getValue("width").asInt(),
-            height = fields.getValue("height").asInt(),
-            fps = fields.getValue("fps").asInt(),
-            jpegQuality = fields.getValue("jpegQuality").asInt(),
-            mic = fields.getValue("mic").asBool(),
-            buffer = fields.getValue("buffer").asString(),
-        )
+        fun fromJson(fields: Map<String, JsonValue>): ControlState {
+            val state = ControlState()
+            fields["facing"]?.let { state.facing = it.asString() }
+            fields["torch"]?.let { state.torch = it.asBool() }
+            fields["rotation"]?.let { state.rotation = it.asInt() }
+            fields["zoom"]?.let { state.zoom = it.asDouble() }
+            fields["ev"]?.let { state.ev = it.asDouble() }
+            fields["wb"]?.let { state.whiteBalance = it.asString() }
+            fields["preset"]?.let { state.preset = it.asString() }
+            fields["width"]?.let { state.width = it.asInt() }
+            fields["height"]?.let { state.height = it.asInt() }
+            fields["fps"]?.let { state.fps = it.asInt() }
+            fields["jpegQuality"]?.let { state.jpegQuality = it.asInt() }
+            fields["mic"]?.let { state.mic = it.asBool() }
+            fields["buffer"]?.let { state.buffer = it.asString() }
+            fields["mirror"]?.let { state.mirror = it.asBool() }
+            return state
+        }
     }
 }
 

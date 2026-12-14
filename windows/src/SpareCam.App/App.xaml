@@ -3,10 +3,15 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-        <SolidColorBrush x:Key="Ink" Color="#FF071311" />
-        <SolidColorBrush x:Key="Card" Color="#FF12201E" />
-        <SolidColorBrush x:Key="Foam" Color="#FFE7F6F3" />
-        <SolidColorBrush x:Key="Muted" Color="#FF9BB8B3" />
-        <SolidColorBrush x:Key="Accent" Color="#FF2BD4C3" />
+        <SolidColorBrush x:Key="Ink" Color="#FF141414" />
+        <SolidColorBrush x:Key="Card" Color="#FF1C1C1C" />
+        <SolidColorBrush x:Key="Foam" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="Muted" Color="#FF8B8B8B" />
+        <SolidColorBrush x:Key="Accent" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="OnAccent" Color="#FF0A0A0A" />
+        <SolidColorBrush x:Key="GhostFill" Color="#FF262626" />
+        <SolidColorBrush x:Key="RaisedFill" Color="#FF333333" />
+        <SolidColorBrush x:Key="Field" Color="#FF181818" />
+        <SolidColorBrush x:Key="Stroke" Color="#FF3D3D3D" />
     </Application.Resources>
 </Application>

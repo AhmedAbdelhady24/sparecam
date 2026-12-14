@@ -13,7 +13,7 @@ Beacon object, key order fixed:
 {"app":"sparecam","v":1,"name":"Pixel","port":4747,"id":"abc"}
 ```
 
-USB debugging uses the same TCP server. The desktop runs `adb forward tcp:4747 tcp:4747` and connects to `127.0.0.1`. USB tethering needs nothing extra: the beacon shows up on that interface.
+USB debugging uses the same TCP server. The desktop runs `adb forward tcp:4747 tcp:4747` and connects to `127.0.0.1`. The phone treats a loopback peer as USB and accepts it without the pairing code. A Wi-Fi peer still has to send the code. USB tethering needs nothing extra: the beacon shows up on that interface.
 
 ## Framing
 
@@ -43,9 +43,9 @@ Audio defaults are 48000 Hz, 1 channel, signed 16-bit little-endian.
 
 ## Session
 
-1. Desktop sends `hello` with the pairing code shown on the phone.
-2. If the code is wrong, the phone sends `pairReject` and closes. If another desktop is already paired, `reason` is `busy`.
-3. If the code matches, the phone sends its own `hello`, then video and audio.
+1. Desktop sends `hello`. Wi-Fi includes the pairing code shown on the phone. USB may send an empty `pairing`; the phone accepts that only when the peer address is loopback.
+2. If a Wi-Fi code is wrong, the phone sends `pairReject` and closes. If another desktop is already paired, `reason` is `busy`.
+3. If the code matches, or the peer is USB, the phone sends its own `hello`, then video and audio.
 4. Either side may send `control` after pairing. Applying a received control must not echo a new control.
 5. Either side may send `ping`. The peer answers `pong`. If no bytes arrive for 6 seconds, the socket is dead.
 
@@ -64,10 +64,10 @@ Phone hello:
 Control, key order fixed:
 
 ```json
-{"type":"set","facing":"back","torch":false,"zoom":1.0,"ev":0.0,"wb":"auto","preset":"balanced","width":1280,"height":720,"fps":24,"jpegQuality":60,"mic":true,"buffer":"latest"}
+{"type":"set","facing":"back","torch":false,"rotation":0,"zoom":1.0,"ev":0.0,"wb":"auto","preset":"balanced","width":1280,"height":720,"fps":24,"jpegQuality":60,"mic":true,"buffer":"latest","mirror":false}
 ```
 
-`facing` is `back` or `front`. `wb` is `auto`, `daylight`, `cloudy`, `tungsten`, or `fluorescent`. `preset` is `latency`, `balanced`, or `quality`. `buffer` is `latest` or `smooth`. `zoom` and `ev` are JSON numbers written with one decimal place (tenths). Other numbers are integers. Bools are `true` or `false`. JSON is compact UTF-8 with no extra spaces.
+`facing` is `back` or `front`. `mirror` flips the picture left to right after rotation. `rotation` is clockwise degrees added after the sensor orientation: `0`, `90`, `180`, or `270`. `wb` is `auto`, `daylight`, `cloudy`, `tungsten`, or `fluorescent`. `preset` is `latency`, `balanced`, or `quality`. `buffer` is `latest` or `smooth`. `zoom` and `ev` are JSON numbers written with one decimal place (tenths). Other numbers are integers. Bools are `true` or `false`. JSON is compact UTF-8 with no extra spaces. On the phone, `torch` with the back camera is the LED. With the front camera it lights the screen instead, because the front camera has no LED.
 
 Pair reject:
 
@@ -81,7 +81,7 @@ Presets, applied by whoever changes `preset`:
 | --- | --- | --- | --- | --- |
 | latency | 640x480 | 15 | 45 | latest |
 | balanced | 1280x720 | 24 | 60 | latest |
-| quality | 1920x1080 | 30 | 80 | smooth |
+| quality | 1920x1080 | 30 | 80 | latest |
 
 ## Golden fixture
 
