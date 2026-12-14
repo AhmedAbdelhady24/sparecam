@@ -21,9 +21,10 @@ jobs:
       - name: Desktop app
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out
       - name: Put the camera DLL next to the app
+        shell: pwsh
         run: |
-          copy windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
-          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.0.zip
+          Copy-Item windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
+          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.0.zip -Force
       - uses: actions/upload-artifact@v4
         with:
           name: SpareCam-windows

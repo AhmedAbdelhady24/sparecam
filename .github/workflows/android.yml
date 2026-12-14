@@ -22,7 +22,8 @@ jobs:
       - name: Install SDK platform and build-tools
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;35.0.0"
+          # API 37 ships as platforms;android-37.0 on current cmdline-tools.
+          sdkmanager "platforms;android-37.0" "build-tools;35.0.0"
       - name: Test and build
         working-directory: android
         run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest :app:assembleDebug
