@@ -2,8 +2,9 @@ LIBRARY "SpareCam.Source"
 EXPORTS
     DllGetClassObject       PRIVATE
     DllCanUnloadNow         PRIVATE
-    DllRegisterServer       PRIVATE
-    DllUnregisterServer     PRIVATE
+    ; Named exports so elevated installers can call regsvr32.
+    DllRegisterServer
+    DllUnregisterServer
     SpareCam_CreateFrameBuffer
     SpareCam_WriteFrame
     SpareCam_Register
