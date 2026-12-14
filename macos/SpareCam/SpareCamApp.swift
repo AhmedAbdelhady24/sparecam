@@ -7,5 +7,7 @@ struct SpareCamApp: App {
             ContentView()
         }
         .defaultSize(width: 1080, height: 760)
+        .windowStyle(.automatic)
+        .windowResizability(.contentMinSize)
     }
 }

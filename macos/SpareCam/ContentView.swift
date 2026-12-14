@@ -1,26 +1,90 @@
 import SwiftUI
 
-// Cursor-like chrome: black, dark grey, white, soft blur on cards.
+// Cursor-like chrome: black, dark grey, white. No system blue accents.
 private enum Chrome {
-    static let ink = Color(red: 20.0 / 255, green: 20.0 / 255, blue: 20.0 / 255)
-    static let card = Color(red: 28.0 / 255, green: 28.0 / 255, blue: 28.0 / 255).opacity(0.72)
+    static let ink = Color(red: 0.05, green: 0.05, blue: 0.05)
+    static let panel = Color(red: 0.09, green: 0.09, blue: 0.09)
+    static let raised = Color(red: 0.16, green: 0.16, blue: 0.16)
+    static let hairline = Color.white.opacity(0.08)
     static let foam = Color.white
-    static let muted = Color(red: 139.0 / 255, green: 139.0 / 255, blue: 139.0 / 255)
-    static let accent = Color.white
-    static let onAccent = Color(red: 10.0 / 255, green: 10.0 / 255, blue: 10.0 / 255)
+    static let muted = Color(red: 0.55, green: 0.55, blue: 0.55)
+    static let soft = Color.white.opacity(0.72)
+    static let onAccent = Color(red: 0.04, green: 0.04, blue: 0.04)
 }
 
 private struct ChromeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Chrome.onAccent)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
             .background(
-                Chrome.accent.opacity(configuration.isPressed ? 0.82 : 1),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                Chrome.foam.opacity(configuration.isPressed ? 0.78 : 1),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
             )
+            .shadow(color: .black.opacity(0.35), radius: configuration.isPressed ? 2 : 10, y: configuration.isPressed ? 1 : 4)
+    }
+}
+
+private struct GhostButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Chrome.foam)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(
+                Chrome.raised.opacity(configuration.isPressed ? 0.7 : 1),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Chrome.hairline, lineWidth: 1)
+            )
+    }
+}
+
+/// White / grey segment control — never uses the system blue tint.
+private struct ChromeSegment<T: Hashable>: View {
+    let options: [(T, String)]
+    @Binding var selection: T
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.0) { value, title in
+                let on = selection == value
+                Button {
+                    selection = value
+                } label: {
+                    Text(title)
+                        .font(.system(size: 12, weight: on ? .semibold : .medium))
+                        .foregroundStyle(on ? Chrome.onAccent : Chrome.soft)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(
+                            Group {
+                                if on {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Chrome.foam)
+                                        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                                }
+                            }
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Chrome.panel.opacity(0.9))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Chrome.hairline, lineWidth: 1)
+        )
     }
 }
 
@@ -38,47 +102,27 @@ struct ContentView: View {
     @State private var link = "USB"
 
     var body: some View {
-        HStack(alignment: .top, spacing: 20) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("SpareCam")
-                    .font(.system(size: 40, weight: .semibold))
-                Text("Your Android phone, as a camera Teams and Photo Booth can select.")
-                    .foregroundStyle(Chrome.muted)
-                preview
-                Text(activator.message)
-                    .font(.callout)
-                    .foregroundStyle(Chrome.muted)
-                Button("Enable system camera") { activator.activate() }
-                    .buttonStyle(ChromeButtonStyle())
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Picker("Section", selection: $side) {
-                        Text("Connect").tag("Connect")
-                        Text("Camera").tag("Camera")
-                        Text("Stream").tag("Stream")
-                    }
-                    .pickerStyle(.segmented)
-                    switch side {
-                    case "Camera":
-                        cameraCard
-                    case "Stream":
-                        streamCard
-                    default:
-                        connection
-                    }
-                }
-            }
-            .frame(width: 360)
-            .onChange(of: monitor) { _, _ in routeAudio() }
-            .onChange(of: cable) { _, _ in routeAudio() }
+        HStack(alignment: .top, spacing: 22) {
+            leftColumn
+            rightColumn
         }
-        .padding(24)
-        .frame(minWidth: 920, minHeight: 680)
-        .background(Chrome.ink)
+        .padding(22)
+        .frame(minWidth: 960, minHeight: 700)
+        .background {
+            ZStack {
+                Chrome.ink
+                RadialGradient(
+                    colors: [Color.white.opacity(0.05), .clear],
+                    center: .topLeading,
+                    startRadius: 40,
+                    endRadius: 520
+                )
+            }
+            .ignoresSafeArea()
+        }
         .foregroundStyle(Chrome.foam)
         .preferredColorScheme(.dark)
+        .tint(Chrome.foam)
         .onAppear {
             session.startDiscovery()
             if CommandLine.arguments.contains("--usb") {
@@ -109,44 +153,97 @@ struct ContentView: View {
                 AudioMonitor.shared.stop()
             }
         }
+        .onChange(of: monitor) { _, _ in routeAudio() }
+        .onChange(of: cable) { _, _ in routeAudio() }
+    }
+
+    private var leftColumn: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("SpareCam")
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .tracking(-0.6)
+            Text("Your Android phone, as a camera Teams and Photo Booth can select.")
+                .font(.system(size: 13))
+                .foregroundStyle(Chrome.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            preview
+            Text(activator.message)
+                .font(.system(size: 12))
+                .foregroundStyle(Chrome.muted)
+            Button("Enable system camera") { activator.activate() }
+                .buttonStyle(GhostButtonStyle())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rightColumn: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ChromeSegment(
+                options: [("Connect", "Connect"), ("Camera", "Camera"), ("Stream", "Stream")],
+                selection: $side
+            )
+            ScrollView {
+                Group {
+                    switch side {
+                    case "Camera":
+                        cameraCard
+                    case "Stream":
+                        streamCard
+                    default:
+                        connection
+                    }
+                }
+            }
+        }
+        .frame(width: 352)
     }
 
     private var preview: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 28).fill(Color.black)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.black.opacity(0.55))
             if let image = nsImage(session.preview) {
-                Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 28))
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             } else {
                 Text("The picture shows up here after the phone pairs.")
+                    .font(.system(size: 13))
                     .foregroundStyle(Chrome.muted)
                     .padding()
             }
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Chrome.hairline, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
         .frame(maxWidth: .infinity, minHeight: 420)
     }
 
     private var connection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(session.status)
-                .font(.callout.weight(.semibold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(session.paired ? Chrome.foam : Chrome.muted)
             card {
-                Text("Connection").font(.title2.weight(.semibold))
+                Text("Connection")
+                    .font(.system(size: 15, weight: .semibold))
                 Text("\(control.facing.capitalized) · \(control.rotation)° · \(control.height >= 1000 ? "1080p" : control.height <= 480 ? "480p" : "720p") · \(control.fps) fps")
-                    .font(.callout.monospaced())
-                Picker("Link", selection: $link) {
-                    Text("USB").tag("USB")
-                    Text("Wi-Fi").tag("Wi-Fi")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Chrome.soft)
+                ChromeSegment(
+                    options: [("USB", "USB"), ("Wi-Fi", "Wi-Fi")],
+                    selection: $link
+                )
                 if link == "USB" {
                     Text("Cable and USB debugging. No code.")
-                        .font(.callout)
+                        .font(.system(size: 12))
                         .foregroundStyle(Chrome.muted)
                 } else {
                     Text("Same network, plus the 6-digit code on the phone.")
-                        .font(.callout)
+                        .font(.system(size: 12))
                         .foregroundStyle(Chrome.muted)
                     Picker("Phone", selection: $address) {
                         Text("Type an address").tag("")
@@ -154,16 +251,17 @@ struct ContentView: View {
                             Text(phone.label).tag(phone.address)
                         }
                     }
-                    TextField("Address", text: $address)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("Wi-Fi code", text: $pairing)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 22, design: .monospaced))
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    chromeField("Address", text: $address)
+                    chromeField("Wi-Fi code", text: $pairing, mono: true)
                 }
                 Text(session.latency)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Chrome.muted)
             }
             Button(action: linkAction) {
-                Text(linkActionTitle).frame(maxWidth: .infinity)
+                Text(linkActionTitle)
             }
             .buttonStyle(ChromeButtonStyle())
         }
@@ -186,56 +284,94 @@ struct ContentView: View {
 
     private var cameraCard: some View {
         card {
-            Text("Camera").font(.title2.weight(.semibold))
-            Picker("Preset", selection: presetBinding) {
-                Text("latency").tag("latency")
-                Text("balanced").tag("balanced")
-                Text("quality").tag("quality")
+            Text("Camera")
+                .font(.system(size: 15, weight: .semibold))
+            labeled("Preset") {
+                Picker("", selection: presetBinding) {
+                    Text("latency").tag("latency")
+                    Text("balanced").tag("balanced")
+                    Text("quality").tag("quality")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
-            Picker("Lens", selection: $control.facing) {
-                Text("back").tag("back")
-                Text("front").tag("front")
+            labeled("Lens") {
+                Picker("", selection: $control.facing) {
+                    Text("back").tag("back")
+                    Text("front").tag("front")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
             Toggle("Light", isOn: $control.torch)
-            Picker("Rotation", selection: $control.rotation) {
-                Text("0°").tag(0)
-                Text("90°").tag(90)
-                Text("180°").tag(180)
-                Text("270°").tag(270)
+            labeled("Rotation") {
+                Picker("", selection: $control.rotation) {
+                    Text("0°").tag(0)
+                    Text("90°").tag(90)
+                    Text("180°").tag(180)
+                    Text("270°").tag(270)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
             Toggle("Microphone", isOn: $control.mic)
             Text("Zoom \(control.zoom, specifier: "%.1f")")
+                .font(.system(size: 12))
+                .foregroundStyle(Chrome.muted)
             Slider(value: $control.zoom, in: 1 ... 8, step: 0.1)
             Text("Exposure \(control.ev, specifier: "%.1f")")
+                .font(.system(size: 12))
+                .foregroundStyle(Chrome.muted)
             Slider(value: $control.ev, in: -2 ... 2, step: 0.1)
-            Picker("White balance", selection: $control.whiteBalance) {
-                ForEach(["auto", "daylight", "cloudy", "tungsten", "fluorescent"], id: \.self, content: Text.init)
+            labeled("White balance") {
+                Picker("", selection: $control.whiteBalance) {
+                    ForEach(["auto", "daylight", "cloudy", "tungsten", "fluorescent"], id: \.self, content: Text.init)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
         }
     }
 
     private var streamCard: some View {
         card {
-            Text("Stream").font(.title2.weight(.semibold))
-            Picker("Resolution", selection: resolutionTag) {
-                Text("480p").tag("480p")
-                Text("720p").tag("720p")
-                Text("1080p").tag("1080p")
+            Text("Stream")
+                .font(.system(size: 15, weight: .semibold))
+            labeled("Resolution") {
+                Picker("", selection: resolutionTag) {
+                    Text("480p").tag("480p")
+                    Text("720p").tag("720p")
+                    Text("1080p").tag("1080p")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
-            Picker("Frames per second", selection: fpsTag) {
-                Text("15").tag(15)
-                Text("24").tag(24)
-                Text("30").tag(30)
+            labeled("Frames per second") {
+                Picker("", selection: fpsTag) {
+                    Text("15").tag(15)
+                    Text("24").tag(24)
+                    Text("30").tag(30)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
             Text("JPEG quality \(control.jpegQuality)")
+                .font(.system(size: 12))
+                .foregroundStyle(Chrome.muted)
             Slider(value: qualityBinding, in: 30 ... 90, step: 1)
-            Picker("Buffer", selection: $control.buffer) {
-                Text("latest").tag("latest")
-                Text("smooth").tag("smooth")
+            labeled("Buffer") {
+                Picker("", selection: $control.buffer) {
+                    Text("latest").tag("latest")
+                    Text("smooth").tag("smooth")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
             Toggle("Play the phone mic on this Mac", isOn: $monitor)
             Toggle("Send the mic to BlackHole", isOn: $cable)
-            Text(cableHint).font(.callout).foregroundStyle(Chrome.muted)
+            Text(cableHint)
+                .font(.system(size: 12))
+                .foregroundStyle(Chrome.muted)
         }
     }
 
@@ -271,11 +407,47 @@ struct ContentView: View {
     }
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10, content: content)
-            .padding(18)
+        VStack(alignment: .leading, spacing: 12, content: content)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .background(Chrome.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Chrome.panel.opacity(0.55))
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Chrome.hairline, lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+    }
+
+    private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Chrome.muted)
+            content()
+        }
+    }
+
+    private func chromeField(_ title: String, text: Binding<String>, mono: Bool = false) -> some View {
+        TextField(title, text: text)
+            .textFieldStyle(.plain)
+            .font(mono ? .system(size: 18, weight: .medium, design: .monospaced) : .system(size: 13))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Chrome.ink.opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Chrome.hairline, lineWidth: 1)
+            )
     }
 
     private func connect() {
