@@ -92,7 +92,6 @@ cmake --build windows\src\SpareCam.Source\build --config Release
 
 dotnet publish windows\src\SpareCam.App\SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows\out
 copy windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
-rem CMake OUTPUT_NAME is SpareCam.Source so the DLL matches the WPF DllImport.
 ```
 
 Run `windows\out\SpareCam.exe`. Keep `SpareCam.Source.dll` next to the exe. If Teams does not list the camera, run once as administrator so the COM source registers for every user.
