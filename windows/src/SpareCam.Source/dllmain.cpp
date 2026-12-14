@@ -3,7 +3,6 @@
 #include <shlobj.h>
 #include <string>
 
-extern const GUID& SpareCamSourceClsid();
 extern HRESULT SpareCamCreateClassFactory(REFIID riid, void** ppv);
 
 namespace {

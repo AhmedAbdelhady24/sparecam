@@ -9,4 +9,5 @@ EXPORTS
     SpareCam_Register
     SpareCam_Unregister
     SpareCam_StartVirtualCamera
+    SpareCam_StartStage
     SpareCam_StopVirtualCamera

@@ -1,6 +1,10 @@
 #include "FrameBuffer.h"
+#include "MediaSource.h"
 
+#include <ks.h>
+#include <ksproxy.h>
 #include <mfapi.h>
+#include <mfidl.h>
 #include <mfvirtualcamera.h>
 
 namespace {
@@ -8,25 +12,104 @@ HANDLE g_thread = nullptr;
 HANDLE g_started = nullptr;
 HANDLE g_stop = nullptr;
 HRESULT g_startHr = E_FAIL;
+wchar_t g_startStage[96] = L"";
+
+void SetStage(const wchar_t* stage) {
+    wcsncpy_s(g_startStage, stage, _TRUNCATE);
+}
+
+HRESULT ValidateSourceActivation() {
+    SetStage(L"CoCreateInstance");
+    IUnknown* unknown = nullptr;
+    HRESULT hr = CoCreateInstance(
+        SpareCamSourceClsid(),
+        nullptr,
+        CLSCTX_INPROC_SERVER,
+        IID_IUnknown,
+        reinterpret_cast<void**>(&unknown));
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    SetStage(L"QI(IMFMediaSourceEx)");
+    IMFMediaSourceEx* sourceEx = nullptr;
+    hr = unknown->QueryInterface(IID_PPV_ARGS(&sourceEx));
+    if (FAILED(hr)) {
+        unknown->Release();
+        return hr;
+    }
+
+    SetStage(L"QI(IMFGetService)");
+    IMFGetService* getService = nullptr;
+    hr = sourceEx->QueryInterface(IID_PPV_ARGS(&getService));
+    if (FAILED(hr)) {
+        sourceEx->Release();
+        unknown->Release();
+        return hr;
+    }
+    getService->Release();
+
+    SetStage(L"QI(IKsControl)");
+    IKsControl* ks = nullptr;
+    hr = sourceEx->QueryInterface(__uuidof(IKsControl), reinterpret_cast<void**>(&ks));
+    if (FAILED(hr)) {
+        sourceEx->Release();
+        unknown->Release();
+        return hr;
+    }
+    ks->Release();
+
+    SetStage(L"QI(IMFSampleAllocatorControl)");
+    IMFSampleAllocatorControl* allocator = nullptr;
+    hr = sourceEx->QueryInterface(IID_PPV_ARGS(&allocator));
+    if (FAILED(hr)) {
+        sourceEx->Release();
+        unknown->Release();
+        return hr;
+    }
+    allocator->Release();
+
+    SetStage(L"CreatePresentationDescriptor");
+    IMFPresentationDescriptor* presentation = nullptr;
+    hr = sourceEx->CreatePresentationDescriptor(&presentation);
+    if (SUCCEEDED(hr) && presentation) {
+        presentation->Release();
+    }
+    sourceEx->Shutdown();
+    sourceEx->Release();
+    unknown->Release();
+    return hr;
+}
 
 DWORD WINAPI CameraThread(LPVOID) {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool uninit = SUCCEEDED(co);
     MFStartup(MF_VERSION);
+
+    HRESULT hr = ValidateSourceActivation();
     IMFVirtualCamera* camera = nullptr;
-    HRESULT hr = MFCreateVirtualCamera(
-        MFVirtualCameraType_SoftwareCameraSource,
-        MFVirtualCameraLifetime_Session,
-        MFVirtualCameraAccess_CurrentUser,
-        L"SpareCam",
-        L"{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}",
-        nullptr,
-        0,
-        &camera);
     if (SUCCEEDED(hr)) {
+        SetStage(L"MFCreateVirtualCamera");
+        hr = MFCreateVirtualCamera(
+            MFVirtualCameraType_SoftwareCameraSource,
+            MFVirtualCameraLifetime_Session,
+            MFVirtualCameraAccess_CurrentUser,
+            L"SpareCam",
+            L"{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}",
+            nullptr,
+            0,
+            &camera);
+    }
+    if (SUCCEEDED(hr)) {
+        // Align with Microsoft's VirtualCamera sample.
+        camera->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 1);
+        SetStage(L"IMFVirtualCamera::Start");
         hr = camera->Start(nullptr);
     }
     g_startHr = hr;
+    if (SUCCEEDED(hr)) {
+        SetStage(L"started");
+    }
     SetEvent(g_started);
     if (SUCCEEDED(hr)) {
         WaitForSingleObject(g_stop, INFINITE);
@@ -64,6 +147,10 @@ extern "C" __declspec(dllexport) int SpareCam_StartVirtualCamera() {
     }
     WaitForSingleObject(g_started, 8000);
     return g_startHr;
+}
+
+extern "C" __declspec(dllexport) const wchar_t* SpareCam_StartStage() {
+    return g_startStage;
 }
 
 extern "C" __declspec(dllexport) int SpareCam_StopVirtualCamera() {
