@@ -6,7 +6,7 @@ SpareCam turns an Android phone into a webcam. The phone captures the camera and
 
 This is a clean-room project. It does not use the DroidCam name, assets, or protocol.
 
-**Release packages:** [v0.1.0](https://github.com/AhmedAbdelhady24/sparecam/releases/tag/v0.1.0) — Android APK, macOS `.dmg` / `.zip`, Windows `.exe` / `.zip`, and `SpareCam.ico`.
+**Release packages:** [v0.1.0](https://github.com/AhmedAbdelhady24/sparecam/releases/tag/v0.1.0) — Android APK, macOS `.dmg` / `.zip`, Windows setup installer / `.exe` / `.zip`, and `SpareCam.ico`.
 
 ## Screenshots
 
@@ -98,7 +98,17 @@ copy windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\nativ
 dotnet publish windows\src\SpareCam.App\SpareCam.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o windows\out-exe
 ```
 
-Run `windows\out\SpareCam.exe`, or the single-file `windows\out-exe\SpareCam.exe` (embeds the virtual-camera DLL). For the folder build, keep `SpareCam.Source.dll` next to the exe. If Teams does not list the camera, run once as administrator so the COM source registers for every user.
+Run `windows\out\SpareCam.exe`, or the single-file `windows\out-exe\SpareCam.exe` (embeds the virtual-camera DLL). For the folder build, keep `SpareCam.Source.dll` next to the exe.
+
+**Installer (recommended on Windows):** install [Inno Setup 6](https://jrsoftware.org/isinfo.php), then from an elevated Developer PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\installer\build.ps1
+```
+
+That produces `SpareCam-windows-0.1.0-setup.exe`, which installs under `Program Files\SpareCam`, registers `SpareCam.Source.dll` with `regsvr32`, and adds Start Menu shortcuts. The GitHub Actions Windows workflow builds the same setup exe as an artifact.
+
+If Teams does not list the camera after a portable run, launch once as administrator so the COM source can register for every user.
 
 WPF and the virtual-camera DLL need a Windows toolchain (or the [GitHub Actions Windows workflow](https://github.com/AhmedAbdelhady24/sparecam/actions/workflows/windows.yml)). On macOS/Linux you can still produce a win-x64 single-file exe with the .NET SDK by setting `EnableWindowsTargeting=true` after copying a built `SpareCam.Source.dll` into `windows/native/`.
 

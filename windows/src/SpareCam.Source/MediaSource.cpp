@@ -11,6 +11,17 @@
 #include <new>
 #include <vector>
 
+// Some CI SDKs ship IMFSampleAllocatorControl without the usage enum symbols.
+#ifndef MFSampleAllocatorUsage_DoesNotNeedAllocator
+enum SpareCamSampleAllocatorUsage {
+    SpareCamSampleAllocatorUsage_UsesProvidedAllocator = 0,
+    SpareCamSampleAllocatorUsage_UsesCustomAllocator = 1,
+    SpareCamSampleAllocatorUsage_DoesNotNeedAllocator = 2
+};
+#define MFSampleAllocatorUsage_DoesNotNeedAllocator \
+    static_cast<MFSampleAllocatorUsage>(SpareCamSampleAllocatorUsage_DoesNotNeedAllocator)
+#endif
+
 namespace {
 const GUID kSourceClsid = {0x6F1C8A24, 0x9B37, 0x4E5D, {0xA1, 0xC0, 0x7D, 0x2E, 0x4B, 0x8F, 0x91, 0xA6}};
 // STATIC_PINNAME_VIDEO_CAPTURE from ksmedia.h — avoid initguid duplicate GUID links.
