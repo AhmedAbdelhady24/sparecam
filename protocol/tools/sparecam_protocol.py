@@ -77,12 +77,15 @@ def encode_control(
     jpeg_quality: int,
     mic: bool,
     buffer: str,
+    rotation: int = 0,
+    mirror: bool = False,
 ) -> bytes:
     payload = _obj(
         [
             ("type", "set"),
             ("facing", facing),
             ("torch", torch),
+            ("rotation", rotation),
             ("zoom", zoom),
             ("ev", ev),
             ("wb", wb),
@@ -93,6 +96,7 @@ def encode_control(
             ("jpegQuality", jpeg_quality),
             ("mic", mic),
             ("buffer", buffer),
+            ("mirror", mirror),
         ]
     )
     return frame(CONTROL, payload)

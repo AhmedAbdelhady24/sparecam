@@ -14,11 +14,11 @@ This is a clean-room project. It does not use the DroidCam name, assets, or prot
 
 1. Install the Android app and tap **Start camera**. Allow the camera, microphone, and notification.
 2. Leave the phone on the same Wi-Fi as the computer, or plug it in with USB debugging turned on.
-3. Open SpareCam on the computer. Pick the phone, type the 6-digit code, and connect. For USB, tap **USB** after `adb` can see the phone. That runs `adb forward tcp:4747 tcp:4747`.
+3. Open SpareCam on the computer. **USB:** plug in the cable, turn on USB debugging, and tap **Connect USB**. No code. **Wi-Fi:** pick the phone, type the 6-digit code, and tap **Connect Wi-Fi**.
 4. On Windows, open Teams or the Camera app and choose **SpareCam**. Windows appends “Windows Virtual Camera” to the name. The camera exists only while the desktop app is running.
 5. On Mac, set `DEVELOPMENT_TEAM` in `macos/SpareCam.xcodeproj` to your Team ID, build, copy SpareCam.app to `/Applications`, and tap **Enable system camera**. Approve it in System Settings. Teams, FaceTime, and Photo Booth can then select SpareCam.
 
-Lens, torch, zoom, exposure, white balance, resolution, frame rate, JPEG quality, and buffer mode can be changed on either side. **Latency** is 480p at 15 fps and keeps only the newest frame. **Balanced** is 720p at 24 fps. **Quality** is 1080p at 30 fps with a short queue.
+Lens, rotation, light, zoom, exposure, white balance, resolution, frame rate, JPEG quality, and buffer mode can be changed on either side. The back camera light is the LED. The front camera light turns the dark edges of the camera screen white. **Latency** is 480p at 15 fps. **Balanced** is 720p at 24 fps. **Quality** is 1080p at 30 fps. All three keep only the newest frame. Pick **smooth** under buffer if Wi-Fi stalls.
 
 The phone microphone is always streamed. Windows and macOS cannot create a new microphone from an ordinary app, so Teams will not list a “SpareCam Microphone” by itself. Install [VB-CABLE](https://vb-audio.com/Cable/) or VoiceMeeter on Windows, or [BlackHole](https://github.com/ExistentialAudio/BlackHole) on Mac, then turn on the virtual-cable switch. In Teams, select that cable’s recording device (on Windows that is usually **CABLE Output**).
 
@@ -67,4 +67,4 @@ The phone listens on TCP port 4747 and announces itself with a UDP beacon on por
 
 ## Limits
 
-This repository was developed on Linux. The protocol tests and the Android build can run here. The Windows virtual camera and the Mac camera extension have to be compiled on those systems; GitHub Actions does that. Teams itself is not exercised from this environment.
+Windows builds need a Windows machine with the .NET 8 SDK. The Mac camera extension needs a paid Apple Developer team and `xcodebuild`. Protocol checks and the Android APK build on macOS or Linux. GitHub Actions covers the cross-platform CI builds.

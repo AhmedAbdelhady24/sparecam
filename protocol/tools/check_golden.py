@@ -29,6 +29,7 @@ def main() -> None:
     assert messages[2].msg_type == CONTROL
     assert control["facing"] == "back" and control["zoom"] == 1.0 and control["ev"] == 0.0
     assert control["buffer"] == "latest" and control["jpegQuality"] == 60 and control["mic"] is True
+    assert control["mirror"] is False
     assert messages[3].msg_type == VIDEO
     assert (pts, width, height, jpeg) == (1_000_000, 640, 480, bytes([0xFF, 0xD8, 0xFF, 0xD9]))
     assert messages[4].msg_type == AUDIO

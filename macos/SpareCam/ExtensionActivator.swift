@@ -23,6 +23,7 @@ final class ExtensionActivator: NSObject, OSSystemExtensionRequestDelegate, Obse
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        FrameWriter.shared.feedsExtension = true
         message = "SpareCam is available as a camera. Select it in Teams, FaceTime, or Photo Booth."
     }
 

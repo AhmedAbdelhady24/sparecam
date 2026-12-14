@@ -53,9 +53,10 @@ enum StreamMessage {
     case pairReject(String)
 }
 
-struct ControlState {
+struct ControlState: Equatable {
     var facing = "back"
     var torch = false
+    var rotation = 0
     var zoom = 1.0
     var ev = 0.0
     var whiteBalance = "auto"
@@ -66,6 +67,7 @@ struct ControlState {
     var jpegQuality = 60
     var mic = true
     var buffer = "latest"
+    var mirror = false
 
     mutating func applyPreset() {
         switch preset {
@@ -80,7 +82,7 @@ struct ControlState {
             height = 1080
             fps = 30
             jpegQuality = 80
-            buffer = "smooth"
+            buffer = "latest"
         default:
             preset = "balanced"
             width = 1280
@@ -93,18 +95,20 @@ struct ControlState {
 
     static func fromJson(_ fields: [String: JsonValue]) throws -> ControlState {
         var state = ControlState()
-        state.facing = try fields["facing"]!.asString()
-        state.torch = try fields["torch"]!.asBool()
-        state.zoom = try fields["zoom"]!.asDouble()
-        state.ev = try fields["ev"]!.asDouble()
-        state.whiteBalance = try fields["wb"]!.asString()
-        state.preset = try fields["preset"]!.asString()
-        state.width = try fields["width"]!.asInt()
-        state.height = try fields["height"]!.asInt()
-        state.fps = try fields["fps"]!.asInt()
-        state.jpegQuality = try fields["jpegQuality"]!.asInt()
-        state.mic = try fields["mic"]!.asBool()
-        state.buffer = try fields["buffer"]!.asString()
+        if let value = fields["facing"] { state.facing = try value.asString() }
+        if let value = fields["torch"] { state.torch = try value.asBool() }
+        if let value = fields["rotation"] { state.rotation = try value.asInt() }
+        if let value = fields["zoom"] { state.zoom = try value.asDouble() }
+        if let value = fields["ev"] { state.ev = try value.asDouble() }
+        if let value = fields["wb"] { state.whiteBalance = try value.asString() }
+        if let value = fields["preset"] { state.preset = try value.asString() }
+        if let value = fields["width"] { state.width = try value.asInt() }
+        if let value = fields["height"] { state.height = try value.asInt() }
+        if let value = fields["fps"] { state.fps = try value.asInt() }
+        if let value = fields["jpegQuality"] { state.jpegQuality = try value.asInt() }
+        if let value = fields["mic"] { state.mic = try value.asBool() }
+        if let value = fields["buffer"] { state.buffer = try value.asString() }
+        if let value = fields["mirror"] { state.mirror = try value.asBool() }
         return state
     }
 }
@@ -145,6 +149,7 @@ enum FrameCodec {
             ("type", "set"),
             ("facing", state.facing),
             ("torch", state.torch),
+            ("rotation", state.rotation),
             ("zoom", state.zoom),
             ("ev", state.ev),
             ("wb", state.whiteBalance),
@@ -155,6 +160,7 @@ enum FrameCodec {
             ("jpegQuality", state.jpegQuality),
             ("mic", state.mic),
             ("buffer", state.buffer),
+            ("mirror", state.mirror),
         ]))
     }
 

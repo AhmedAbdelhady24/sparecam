@@ -12,6 +12,8 @@
     <string>6.0</string>
     <key>CFBundleName</key>
     <string>SpareCam</string>
+    <key>CFBundleIconFile</key>
+    <string>SpareCam</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -19,7 +21,7 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>14.0</string>
     <key>NSSystemExtensionUsageDescription</key>
     <string>SpareCam installs a camera extension so Teams and Photo Booth can select your phone.</string>
     <key>SpareCamAppGroup</key>

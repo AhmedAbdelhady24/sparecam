@@ -65,7 +65,7 @@ final class AudioMonitor {
         defer { lock.unlock() }
         guard let queue, !buffers.isEmpty, pcm.count <= 4096 else { return }
         let buffer = buffers[index % buffers.count]
-        pcm.withUnsafeBytes { raw in
+        _ = pcm.withUnsafeBytes { raw in
             memcpy(buffer.pointee.mAudioData, raw.baseAddress, pcm.count)
         }
         buffer.pointee.mAudioDataByteSize = UInt32(pcm.count)

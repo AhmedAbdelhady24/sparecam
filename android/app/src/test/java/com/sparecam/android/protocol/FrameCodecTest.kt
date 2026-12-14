@@ -33,6 +33,7 @@ class FrameCodecTest {
         assertFalse(state.torch)
         assertEquals(1.0, state.zoom, 0.0)
         assertEquals("latest", state.buffer)
+        assertFalse(state.mirror)
 
         val video = messages[3] as StreamMessage.Video
         assertEquals(1_000_000L, video.ptsUs)
@@ -59,5 +60,12 @@ class FrameCodecTest {
             FrameCodec.encodePong() +
             FrameCodec.encodePairReject("bad-code")
         assertArrayEquals(golden, rebuilt)
+    }
+
+    @Test
+    fun mirrorRoundTrips() {
+        val state = ControlState(mirror = true)
+        val decoded = FrameCodec.decodeAll(FrameCodec.encodeControl(state)).single() as StreamMessage.Control
+        assertTrue(ControlState.fromJson(decoded.fields).mirror)
     }
 }

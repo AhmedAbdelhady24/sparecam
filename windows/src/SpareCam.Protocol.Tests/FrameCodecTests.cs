@@ -74,6 +74,6 @@ public class FrameCodecTests
         var quality = new ControlState { Preset = "quality" };
         quality.ApplyPreset();
         Assert.Equal(1920, quality.Width);
-        Assert.Equal("smooth", quality.Buffer);
+        Assert.Equal("latest", quality.Buffer);
     }
 }

@@ -6,8 +6,33 @@ final class FrameWriter {
     static let shared = FrameWriter()
     static let width = 1280
     static let height = 720
+    private let queue = DispatchQueue(label: "sparecam.frames")
+    private var latest: (jpeg: Data, ptsUs: Int64)?
+    private var busy = false
+    /// The host preview uses the JPEG directly. The NV12 file is only for the system camera extension.
+    var feedsExtension = false
 
     func publish(jpeg: Data, sourceWidth: Int, sourceHeight: Int, ptsUs: Int64) {
+        _ = sourceWidth
+        _ = sourceHeight
+        guard feedsExtension else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.latest = (jpeg, ptsUs)
+            self.drain()
+        }
+    }
+
+    private func drain() {
+        guard !busy, let job = latest else { return }
+        latest = nil
+        busy = true
+        write(jpeg: job.jpeg, ptsUs: job.ptsUs)
+        busy = false
+        if latest != nil { drain() }
+    }
+
+    private func write(jpeg: Data, ptsUs: Int64) {
         guard let nv12 = Self.nv12(jpeg: jpeg, width: Self.width, height: Self.height) else { return }
         var data = Data(count: 40 + nv12.count)
         data.withUnsafeMutableBytes { raw in
@@ -36,8 +61,6 @@ final class FrameWriter {
             put32(32, 1)
             put32(0, 0x4D435053)
         }
-        _ = sourceWidth
-        _ = sourceHeight
         try? data.write(to: Self.frameURL(), options: .atomic)
     }
 
