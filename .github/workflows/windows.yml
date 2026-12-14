@@ -23,6 +23,7 @@ jobs:
         run: |
           # Frame Server (LocalService) + Frame Server Monitor (LocalSystem) must be able to
           # LoadLibrary the media-source DLL. User-profile build dirs cause Start → E_ACCESSDENIED.
+          # COM registration must be HKLM (not HKCU-only).
           $dir = "windows\src\SpareCam.Source\build\Release"
           $dll = Join-Path $dir "SpareCam.Source.dll"
           $smoke = Join-Path $dir "SpareCamVCamSmoke.exe"
@@ -33,17 +34,42 @@ jobs:
           New-Item -ItemType Directory -Force -Path $install | Out-Null
           Copy-Item $dll (Join-Path $install "SpareCam.Source.dll") -Force
           $installedDll = Join-Path $install "SpareCam.Source.dll"
-          icacls $install /grant "*S-1-5-7:(OI)(CI)RX" /grant "*S-1-5-18:(OI)(CI)RX" /grant "*S-1-5-11:(OI)(CI)RX" | Out-Null
-          # Allow webcam capability for services that host Frame Server.
-          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam" /v Value /t REG_SZ /d Allow /f | Out-Null
+          icacls $install /grant "*S-1-1-0:(OI)(CI)RX" /grant "*S-1-5-7:(OI)(CI)RX" /grant "*S-1-5-18:(OI)(CI)RX" /grant "*S-1-5-11:(OI)(CI)RX" | Out-Null
+
+          # Privacy: allow webcam for packaged + desktop (NonPackaged) callers.
+          $webcamRoots = @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam",
+            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+          )
+          foreach ($root in $webcamRoots) {
+            New-Item -Path $root -Force | Out-Null
+            New-ItemProperty -Path $root -Name Value -Value Allow -PropertyType String -Force | Out-Null
+            $non = Join-Path $root "NonPackaged"
+            New-Item -Path $non -Force | Out-Null
+            New-ItemProperty -Path $non -Name Value -Value Allow -PropertyType String -Force | Out-Null
+          }
+
+          Write-Host "Admin:" ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
           & "$env:SystemRoot\System32\regsvr32.exe" /s $installedDll
           if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
 
+          $clsid = "{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}"
+          $hklm = "HKLM:\Software\Classes\CLSID\$clsid\InprocServer32"
+          if (-not (Test-Path $hklm)) { throw "Missing HKLM InprocServer32 after regsvr32" }
+          $inproc = (Get-ItemProperty $hklm).'(default)'
+          Write-Host "HKLM InprocServer32:" $inproc
+          if ($inproc -notlike "*\Program Files\SpareCamSmoke\SpareCam.Source.dll") {
+            throw "HKLM InprocServer32 is not the Program Files DLL: $inproc"
+          }
+
           Write-Host "OS:" ([System.Environment]::OSVersion.VersionString)
           Write-Host "Smoke DLL:" $installedDll
+          Get-Service | Where-Object { $_.Name -match 'Frame|Camera' -or $_.DisplayName -match 'Frame|Camera' } |
+            Format-Table Name, Status, StartType -AutoSize | Out-String | Write-Host
+
           & $smoke $installedDll
           if ($LASTEXITCODE -ne 0) {
-            throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed e.g. E_ACCESSDENIED from bad DLL path)"
+            throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed e.g. E_ACCESSDENIED)"
           }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out

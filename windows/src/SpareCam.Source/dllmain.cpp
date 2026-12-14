@@ -64,17 +64,21 @@ STDAPI DllCanUnloadNow() {
 }
 
 STDAPI DllRegisterServer() {
-    HRESULT hr = WriteRegistration(HKEY_CURRENT_USER);
-    if (IsUserAnAdmin()) {
-        const HRESULT machine = WriteRegistration(HKEY_LOCAL_MACHINE);
-        if (FAILED(hr)) hr = machine;
+    // Frame Server (LocalService) only sees HKLM. HKCU-only registration makes
+    // IMFVirtualCamera::Start fail with E_ACCESSDENIED even when Activate works.
+    if (!IsUserAnAdmin()) {
+        return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
     }
-    return hr;
+    // Keep HKCU in sync for the creating user, but HKLM is authoritative.
+    WriteRegistration(HKEY_CURRENT_USER);
+    return WriteRegistration(HKEY_LOCAL_MACHINE);
 }
 
 STDAPI DllUnregisterServer() {
     DeleteRegistration(HKEY_CURRENT_USER);
-    if (IsUserAnAdmin()) DeleteRegistration(HKEY_LOCAL_MACHINE);
+    if (IsUserAnAdmin()) {
+        DeleteRegistration(HKEY_LOCAL_MACHINE);
+    }
     return S_OK;
 }
 
