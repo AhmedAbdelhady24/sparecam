@@ -1,0 +1,325 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace SpareCam;
+
+public partial class MainWindow : Window
+{
+    private readonly PhoneSession _session;
+    private readonly AudioPump _audio = new();
+    private readonly ControlState _control = new();
+    private bool _applying;
+    private bool _paired;
+    private bool _cameraReady;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _session = new PhoneSession(new DispatcherSynchronizationContext(Dispatcher));
+        _session.Status += text => Status.Text = text;
+        _session.PhonesChanged += phones =>
+        {
+            Phones.ItemsSource = phones;
+        };
+        _session.Video += OnVideo;
+        _session.Audio += OnAudio;
+        _session.RemoteControl += OnRemoteControl;
+        _session.PairingChanged += OnPaired;
+        FillChoices();
+        ApplyStateToControls();
+        Loaded += (_, _) => Startup();
+        Closed += (_, _) => Shutdown();
+        Phones.SelectionChanged += (_, _) =>
+        {
+            if (Phones.SelectedItem is DiscoveredPhone phone)
+            {
+                Address.Text = phone.Address;
+            }
+        };
+    }
+
+    private void Startup()
+    {
+        _session.StartDiscovery();
+        RefreshCableHint();
+        if (!NativeCamera.TryLoad(out var error))
+        {
+            CameraStatus.Text = error + " Teams will not list a camera until that DLL is running.";
+            return;
+        }
+        var created = NativeCamera.SpareCam_CreateFrameBuffer();
+        var registered = NativeCamera.SpareCam_Register();
+        var started = NativeCamera.SpareCam_StartVirtualCamera();
+        _cameraReady = started == 0;
+        CameraStatus.Text = _cameraReady
+            ? "SpareCam is registered for this Windows session. In Teams or the Camera app, choose SpareCam. Windows adds “Windows Virtual Camera” to the name. It disappears when you quit."
+            : "The virtual camera did not start (0x" + started.ToString("X8") + "). Register returned 0x" + registered.ToString("X8") + " and the frame buffer returned 0x" + created.ToString("X8") + ". Windows 11 22H2 or newer is required. If this keeps failing, run SpareCam once as administrator.";
+    }
+
+    private void Shutdown()
+    {
+        _session.Dispose();
+        _audio.Dispose();
+        if (_cameraReady)
+        {
+            try
+            {
+                NativeCamera.SpareCam_StopVirtualCamera();
+            }
+            catch
+            {
+                // The camera thread already exited.
+            }
+        }
+    }
+
+    private void FillChoices()
+    {
+        Preset.ItemsSource = new[] { "latency", "balanced", "quality" };
+        Facing.ItemsSource = new[] { "back", "front" };
+        WhiteBalance.ItemsSource = new[] { "auto", "daylight", "cloudy", "tungsten", "fluorescent" };
+        Resolution.ItemsSource = new[] { "480p", "720p", "1080p" };
+        Fps.ItemsSource = new[] { "15", "24", "30" };
+        BufferMode.ItemsSource = new[] { "latest", "smooth" };
+    }
+
+    private void ApplyStateToControls()
+    {
+        _applying = true;
+        Preset.SelectedItem = _control.Preset;
+        Facing.SelectedItem = _control.Facing;
+        Torch.IsChecked = _control.Torch;
+        Mic.IsChecked = _control.Mic;
+        Zoom.Value = _control.Zoom;
+        Exposure.Value = _control.Ev;
+        WhiteBalance.SelectedItem = _control.WhiteBalance;
+        Resolution.SelectedItem = _control.Height >= 1080 ? "1080p" : _control.Height <= 480 ? "480p" : "720p";
+        Fps.SelectedItem = _control.Fps.ToString();
+        Quality.Value = _control.JpegQuality;
+        BufferMode.SelectedItem = _control.Buffer;
+        ZoomLabel.Text = "Zoom " + _control.Zoom.ToString("0.0");
+        EvLabel.Text = "Exposure " + _control.Ev.ToString("0.0");
+        QualityLabel.Text = "JPEG quality " + _control.JpegQuality;
+        _applying = false;
+    }
+
+    private void OnVideo(byte[] jpeg, int width, int height, long ptsUs)
+    {
+        try
+        {
+            using var stream = new System.IO.MemoryStream(jpeg);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.StreamSource = stream;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            Preview.Source = bitmap;
+            PreviewHint.Visibility = Visibility.Collapsed;
+            var nowUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000;
+            var delay = (nowUs - ptsUs) / 1000.0;
+            Latency.Text = delay is > -2000 and < 10000 ? $"Delay {delay:0} ms" : "Delay —";
+            if (_cameraReady)
+            {
+                var (targetW, targetH) = Nv12.TargetSize(width, height);
+                var nv12 = Nv12.FromJpeg(jpeg, targetW, targetH);
+                NativeCamera.SpareCam_WriteFrame(targetW, targetH, nv12, nv12.Length, ptsUs);
+            }
+        }
+        catch (Exception error)
+        {
+            Status.Text = error.Message;
+        }
+    }
+
+    private void OnAudio(byte[] pcm)
+    {
+        if (Monitor.IsChecked == true || Cable.IsChecked == true)
+        {
+            _audio.Write(pcm);
+        }
+    }
+
+    private void OnRemoteControl(ControlState state)
+    {
+        _control.Facing = state.Facing;
+        _control.Torch = state.Torch;
+        _control.Zoom = state.Zoom;
+        _control.Ev = state.Ev;
+        _control.WhiteBalance = state.WhiteBalance;
+        _control.Preset = state.Preset;
+        _control.Width = state.Width;
+        _control.Height = state.Height;
+        _control.Fps = state.Fps;
+        _control.JpegQuality = state.JpegQuality;
+        _control.Mic = state.Mic;
+        _control.Buffer = state.Buffer;
+        ApplyStateToControls();
+    }
+
+    private void OnPaired(bool paired)
+    {
+        _paired = paired;
+        if (paired)
+        {
+            PushControl();
+            AudioRoute_Changed(this, new RoutedEventArgs());
+        }
+        else
+        {
+            _audio.Stop();
+        }
+    }
+
+    private void Connect_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(Address.Text) || Pairing.Text.Trim().Length != 6)
+        {
+            Status.Text = "Enter the phone’s address and the 6-digit code on its screen.";
+            return;
+        }
+        _session.Connect(Address.Text, Pairing.Text);
+    }
+
+    private void Usb_Click(object sender, RoutedEventArgs e)
+    {
+        if (Pairing.Text.Trim().Length != 6)
+        {
+            Status.Text = "Enter the 6-digit code from the phone, then connect USB.";
+            return;
+        }
+        _session.ConnectUsb(Pairing.Text);
+    }
+
+    private void Disconnect_Click(object sender, RoutedEventArgs e) => _session.Disconnect();
+
+    private void Control_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_applying || !IsLoaded) return;
+        ReadControls();
+        PushControl();
+    }
+
+    private void Control_Changed(object sender, SelectionChangedEventArgs e) => Control_Changed(sender, new RoutedEventArgs());
+
+    private void Control_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_applying || !IsLoaded) return;
+        ReadControls();
+        ZoomLabel.Text = "Zoom " + _control.Zoom.ToString("0.0");
+        EvLabel.Text = "Exposure " + _control.Ev.ToString("0.0");
+        QualityLabel.Text = "JPEG quality " + _control.JpegQuality;
+        PushControl();
+    }
+
+    private void ReadControls()
+    {
+        var preset = Preset.SelectedItem as string ?? "balanced";
+        if (preset != _control.Preset)
+        {
+            _control.Preset = preset;
+            _control.ApplyPreset();
+            ApplyStateToControls();
+        }
+        _control.Facing = Facing.SelectedItem as string ?? "back";
+        _control.Torch = Torch.IsChecked == true && _control.Facing == "back";
+        _control.Mic = Mic.IsChecked == true;
+        _control.Zoom = Math.Round(Zoom.Value, 1);
+        _control.Ev = Math.Round(Exposure.Value, 1);
+        _control.WhiteBalance = WhiteBalance.SelectedItem as string ?? "auto";
+        _control.Fps = int.TryParse(Fps.SelectedItem as string, out var fps) ? fps : 24;
+        _control.JpegQuality = (int)Quality.Value;
+        _control.Buffer = BufferMode.SelectedItem as string ?? "latest";
+        switch (Resolution.SelectedItem as string)
+        {
+            case "480p":
+                _control.Width = 640;
+                _control.Height = 480;
+                break;
+            case "1080p":
+                _control.Width = 1920;
+                _control.Height = 1080;
+                break;
+            default:
+                _control.Width = 1280;
+                _control.Height = 720;
+                break;
+        }
+    }
+
+    private void PushControl()
+    {
+        if (_paired)
+        {
+            _session.SendControl(_control);
+        }
+    }
+
+    private void AudioRoute_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        RefreshCableHint();
+        if (!_paired) return;
+        try
+        {
+            if (Cable.IsChecked == true)
+            {
+                var cable = _audio.CablePlaybackName();
+                if (cable == null)
+                {
+                    CableHint.Text = "No virtual cable is installed. Install VB-CABLE or VoiceMeeter, then turn this on again. Teams selects the recording side, usually CABLE Output.";
+                    _audio.Stop();
+                    return;
+                }
+                _audio.Start(cable);
+                CableHint.Text = "Phone audio is playing into " + cable + ". In Teams, choose the matching microphone, usually CABLE Output.";
+            }
+            else if (Monitor.IsChecked == true)
+            {
+                _audio.Start(null);
+                CableHint.Text = "You can hear the phone here. Teams will not, until a virtual cable is selected.";
+            }
+            else
+            {
+                _audio.Stop();
+            }
+        }
+        catch (Exception error)
+        {
+            CableHint.Text = error.Message;
+        }
+    }
+
+    private void RefreshCableHint()
+    {
+        if (!IsLoaded) return;
+        try
+        {
+            var cable = _audio.CablePlaybackName();
+            Cable.IsEnabled = true;
+            if (cable == null && string.IsNullOrWhiteSpace(CableHint.Text))
+            {
+                CableHint.Text = "A selectable microphone needs VB-CABLE or VoiceMeeter. SpareCam does not install a kernel audio driver.";
+            }
+        }
+        catch (Exception error)
+        {
+            Cable.IsEnabled = false;
+            CableHint.Text = error.Message;
+        }
+    }
+
+    private void Admin_Click(object sender, RoutedEventArgs e) => RelaunchAsAdmin();
+
+    private void RelaunchAsAdmin()
+    {
+        Process.Start(new ProcessStartInfo(Environment.ProcessPath ?? "")
+        {
+            UseShellExecute = true,
+            Verb = "runas",
+        });
+    }
+}

@@ -1,0 +1,12 @@
+LIBRARY SpareCamSource
+EXPORTS
+    DllGetClassObject       PRIVATE
+    DllCanUnloadNow         PRIVATE
+    DllRegisterServer       PRIVATE
+    DllUnregisterServer     PRIVATE
+    SpareCam_CreateFrameBuffer
+    SpareCam_WriteFrame
+    SpareCam_Register
+    SpareCam_Unregister
+    SpareCam_StartVirtualCamera
+    SpareCam_StopVirtualCamera

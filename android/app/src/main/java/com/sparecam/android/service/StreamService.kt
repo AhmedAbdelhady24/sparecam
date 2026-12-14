@@ -1,0 +1,679 @@
+@file:OptIn(
+    androidx.camera.camera2.interop.ExperimentalCamera2Interop::class,
+    androidx.camera.core.ExperimentalGetImage::class,
+)
+
+package com.sparecam.android.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.camera2.CaptureRequest
+import android.os.BatteryManager
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Range
+import android.util.Size
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import com.sparecam.android.R
+import com.sparecam.android.camera.Yuv
+import com.sparecam.android.protocol.ControlState
+import com.sparecam.android.protocol.FrameCodec
+import com.sparecam.android.protocol.StreamMessage
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+
+data class StreamUiState(
+    val running: Boolean = false,
+    val deviceName: String = "",
+    val ip: String = "",
+    val port: Int = 4747,
+    val pairingCode: String = "",
+    val usbConnected: Boolean = false,
+    val clientConnected: Boolean = false,
+    val status: String = "Camera is off",
+    val control: ControlState = ControlState(),
+    val maxZoom: Float = 8f,
+)
+
+class StreamService : Service() {
+    inner class LocalBinder : Binder() {
+        val service: StreamService get() = this@StreamService
+    }
+
+    private val binder = LocalBinder()
+    private val main = Handler(Looper.getMainLooper())
+    private val lifecycleOwner = ServiceLifecycleOwner()
+    private val running = AtomicBoolean(false)
+    private val clientConnected = AtomicBoolean(false)
+    private val lastRxMs = AtomicLong(0)
+    private val latestFrame = AtomicReference<PendingFrame?>(null)
+    private val smoothQueue = ArrayBlockingQueue<PendingFrame>(3)
+    private val writeLock = Any()
+    private val sendLock = Object()
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private val random = SecureRandom()
+
+    private val _state = MutableStateFlow(StreamUiState())
+    val state: StateFlow<StreamUiState> = _state
+
+    @Volatile var surfaceProvider: Preview.SurfaceProvider? = null
+        set(value) {
+            field = value
+            if (running.get()) main.post { bindCamera() }
+        }
+
+    private var serverSocket: ServerSocket? = null
+    private var clientSocket: Socket? = null
+    private var clientOut: BufferedOutputStream? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var camera: Camera? = null
+    private var provider: ProcessCameraProvider? = null
+    private var acceptThread: Thread? = null
+    private var beaconThread: Thread? = null
+    private var senderThread: Thread? = null
+    private var watchdogThread: Thread? = null
+    private var audioThread: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder {
+        publishIdleIdentity()
+        return binder
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        lifecycleOwner.start()
+        publishIdleIdentity()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> startStreaming()
+            ACTION_STOP -> stopStreaming()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        stopStreaming()
+        lifecycleOwner.destroy()
+        analysisExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    fun startStreaming() {
+        if (!running.compareAndSet(false, true)) return
+        val code = String.format(Locale.US, "%06d", random.nextInt(1_000_000))
+        _state.value = _state.value.copy(
+            running = true,
+            pairingCode = code,
+            deviceName = deviceName(),
+            ip = localIpv4(),
+            usbConnected = usbPlugged(),
+            status = "Waiting for a computer",
+            clientConnected = false,
+        )
+        try {
+            enterForeground()
+        } catch (error: Exception) {
+            running.set(false)
+            _state.value = _state.value.copy(running = false, status = error.message ?: "Could not start")
+            return
+        }
+        acquireWakeLock()
+        lifecycleOwner.resume()
+        val server = try {
+            ServerSocket(4747, 1, InetAddress.getByName("0.0.0.0"))
+        } catch (error: Exception) {
+            running.set(false)
+            releaseWakeLock()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            _state.value = _state.value.copy(running = false, status = error.message ?: "Port 4747 is in use")
+            return
+        }
+        serverSocket = server
+        acceptThread = Thread({ acceptLoop(server) }, "sparecam-accept").also { it.start() }
+        beaconThread = Thread({ beaconLoop() }, "sparecam-beacon").also { it.start() }
+        senderThread = Thread({ senderLoop() }, "sparecam-send").also { it.start() }
+        watchdogThread = Thread({ watchdogLoop() }, "sparecam-watch").also { it.start() }
+        main.post { bindCamera() }
+        restartAudio()
+    }
+
+    fun stopStreaming() {
+        if (!running.compareAndSet(true, false)) return
+        clientConnected.set(false)
+        closeClient()
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {
+        }
+        serverSocket = null
+        synchronized(sendLock) { sendLock.notifyAll() }
+        main.post {
+            provider?.unbindAll()
+            camera = null
+        }
+        stopAudio()
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        _state.value = _state.value.copy(
+            running = false,
+            clientConnected = false,
+            status = "Camera is off",
+            pairingCode = "",
+        )
+    }
+
+    fun updateControl(next: ControlState, fromNetwork: Boolean) {
+        val previous = _state.value.control
+        val changedCapture = previous.facing != next.facing ||
+            previous.width != next.width ||
+            previous.height != next.height ||
+            previous.fps != next.fps
+        _state.update { it.copy(control = next.copy()) }
+        if (changedCapture && running.get()) {
+            main.post { bindCamera() }
+        } else {
+            main.post { applyLiveControls() }
+        }
+        if (previous.mic != next.mic) restartAudio()
+        if (!fromNetwork && clientConnected.get()) {
+            writeFrame(FrameCodec.encodeControl(next))
+        }
+    }
+
+    private fun acceptLoop(server: ServerSocket) {
+        while (running.get()) {
+            val socket = try {
+                server.accept()
+            } catch (_: Exception) {
+                break
+            }
+            if (!running.get()) {
+                socket.close()
+                break
+            }
+            Thread({ handleClient(socket) }, "sparecam-client").start()
+        }
+    }
+
+    private fun handleClient(socket: Socket) {
+        if (!clientConnected.compareAndSet(false, true)) {
+            try {
+                val out = BufferedOutputStream(socket.getOutputStream())
+                out.write(FrameCodec.encodePairReject("busy"))
+                out.flush()
+            } catch (_: Exception) {
+            }
+            socket.close()
+            return
+        }
+        socket.tcpNoDelay = true
+        socket.soTimeout = 0
+        clientSocket = socket
+        val input = BufferedInputStream(socket.getInputStream())
+        val output = BufferedOutputStream(socket.getOutputStream())
+        clientOut = output
+        lastRxMs.set(System.currentTimeMillis())
+        try {
+            val hello = readMessage(input) as? StreamMessage.Hello
+            val pairing = hello?.fields?.get("pairing")?.asString()
+            val role = hello?.fields?.get("role")?.asString()
+            if (role != "desktop" || pairing != _state.value.pairingCode) {
+                writeFrame(FrameCodec.encodePairReject("bad-code"))
+                return
+            }
+            val control = _state.value.control
+            writeFrame(
+                FrameCodec.encodeHelloPhone(
+                    name = _state.value.deviceName.ifBlank { deviceName() },
+                    width = control.width,
+                    height = control.height,
+                    fps = control.fps,
+                    audio = control.mic,
+                ),
+            )
+            _state.value = _state.value.copy(clientConnected = true, status = "Computer connected")
+            while (running.get() && clientConnected.get()) {
+                when (val message = readMessage(input)) {
+                    is StreamMessage.Control -> {
+                        lastRxMs.set(System.currentTimeMillis())
+                        val next = ControlState.fromJson(message.fields)
+                        main.post { updateControl(next, fromNetwork = true) }
+                    }
+                    is StreamMessage.Ping -> {
+                        lastRxMs.set(System.currentTimeMillis())
+                        writeFrame(FrameCodec.encodePong())
+                    }
+                    is StreamMessage.Pong -> lastRxMs.set(System.currentTimeMillis())
+                    else -> break
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            clientConnected.set(false)
+            closeClient()
+            if (running.get()) {
+                _state.value = _state.value.copy(clientConnected = false, status = "Waiting for a computer")
+            }
+        }
+    }
+
+    private fun senderLoop() {
+        var lastPing = System.currentTimeMillis()
+        while (running.get()) {
+            val frame = nextFrame()
+            if (!running.get()) break
+            if (frame != null && clientConnected.get()) {
+                writeFrame(FrameCodec.encodeVideo(frame.ptsUs, frame.width, frame.height, frame.jpeg))
+            }
+            val now = System.currentTimeMillis()
+            if (clientConnected.get() && now - lastPing > 2000) {
+                writeFrame(FrameCodec.encodePing())
+                lastPing = now
+            }
+        }
+    }
+
+    private fun nextFrame(): PendingFrame? {
+        val smooth = _state.value.control.buffer == "smooth"
+        if (smooth) {
+            return smoothQueue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+        synchronized(sendLock) {
+            val existing = latestFrame.getAndSet(null)
+            if (existing != null) return existing
+            sendLock.wait(200)
+            return latestFrame.getAndSet(null)
+        }
+    }
+
+    private fun watchdogLoop() {
+        while (running.get()) {
+            Thread.sleep(1000)
+            if (!running.get()) break
+            _state.update { it.copy(ip = localIpv4(), usbConnected = usbPlugged(), deviceName = deviceName()) }
+            if (clientConnected.get() && System.currentTimeMillis() - lastRxMs.get() > 6000) {
+                closeClient()
+            }
+        }
+    }
+
+    private fun beaconLoop() {
+        val socket = DatagramSocket()
+        socket.broadcast = true
+        try {
+            while (running.get()) {
+                val payload = FrameCodec.encodeBeacon(
+                    name = _state.value.deviceName.ifBlank { deviceName() },
+                    port = 4747,
+                    id = _state.value.pairingCode.ifBlank { "sparecam" },
+                )
+                sendBeacon(socket, payload)
+                Thread.sleep(1000)
+            }
+        } catch (_: Exception) {
+        } finally {
+            socket.close()
+        }
+    }
+
+    private fun sendBeacon(socket: DatagramSocket, payload: ByteArray) {
+        val targets = mutableListOf(InetAddress.getByName("255.255.255.255"))
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return
+        for (intf in interfaces) {
+            if (!intf.isUp || intf.isLoopback) continue
+            intf.interfaceAddresses.mapNotNull { it.broadcast }.forEach { targets += it }
+        }
+        for (target in targets.distinct()) {
+            try {
+                socket.send(DatagramPacket(payload, payload.size, target, 4748))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun bindCamera() {
+        if (!running.get()) return
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            if (!running.get()) return@addListener
+            val cameraProvider = future.get()
+            provider = cameraProvider
+            cameraProvider.unbindAll()
+            val control = _state.value.control
+            val selector = if (control.facing == "front") {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
+            val resolution = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(control.width, control.height),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                    ),
+                )
+                .build()
+            val preview = Preview.Builder().setResolutionSelector(resolution).build()
+            surfaceProvider?.let { preview.setSurfaceProvider(it) }
+            val analysisBuilder = ImageAnalysis.Builder()
+                .setResolutionSelector(resolution)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+            try {
+                Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
+                    CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                    Range(minOf(15, control.fps), control.fps),
+                )
+            } catch (_: Exception) {
+            }
+            val analysis = analysisBuilder.build()
+            analysis.setAnalyzer(analysisExecutor, ::onImage)
+            try {
+                camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                applyLiveControls()
+                _state.value = _state.value.copy(
+                    maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 8f,
+                    status = if (clientConnected.get()) "Computer connected" else "Waiting for a computer",
+                )
+            } catch (error: Exception) {
+                _state.value = _state.value.copy(status = error.message ?: "Camera failed to start")
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun onImage(image: androidx.camera.core.ImageProxy) {
+        try {
+            val control = _state.value.control
+            val now = System.nanoTime()
+            val minDelta = 1_000_000_000L / control.fps.coerceAtLeast(1)
+            if (now - lastFrameNs < minDelta) return
+            lastFrameNs = now
+            val media = image.image ?: return
+            val (jpeg, width, height) = Yuv.imageToJpeg(media, image.imageInfo.rotationDegrees, control.jpegQuality)
+            val pending = PendingFrame(System.currentTimeMillis() * 1000, width, height, jpeg)
+            if (control.buffer == "smooth") {
+                if (!smoothQueue.offer(pending)) {
+                    smoothQueue.poll()
+                    smoothQueue.offer(pending)
+                }
+            } else {
+                latestFrame.set(pending)
+                synchronized(sendLock) { sendLock.notifyAll() }
+            }
+        } catch (_: Exception) {
+        } finally {
+            image.close()
+        }
+    }
+
+    @Volatile private var lastFrameNs = 0L
+
+    private fun applyLiveControls() {
+        val active = camera ?: return
+        val control = _state.value.control
+        val zoom = active.cameraInfo.zoomState.value
+        val max = zoom?.maxZoomRatio ?: 8f
+        val min = zoom?.minZoomRatio ?: 1f
+        active.cameraControl.setZoomRatio(control.zoom.toFloat().coerceIn(min, max))
+        if (active.cameraInfo.hasFlashUnit()) {
+            active.cameraControl.enableTorch(control.torch)
+        }
+        val exposure = active.cameraInfo.exposureState
+        val step = exposure.exposureCompensationStep.toFloat()
+        if (step > 0f) {
+            val index = (control.ev / step).roundToInt().coerceIn(
+                exposure.exposureCompensationRange.lower,
+                exposure.exposureCompensationRange.upper,
+            )
+            active.cameraControl.setExposureCompensationIndex(index)
+        }
+        val mode = when (control.whiteBalance) {
+            "daylight" -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+            "cloudy" -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+            "tungsten" -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+            "fluorescent" -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+            else -> CaptureRequest.CONTROL_AWB_MODE_AUTO
+        }
+        Camera2CameraControl.from(active.cameraControl).captureRequestOptions =
+            CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, mode)
+                .build()
+        _state.value = _state.value.copy(maxZoom = max)
+    }
+
+    private fun restartAudio() {
+        stopAudio()
+        if (!running.get() || !_state.value.control.mic) return
+        val thread = Thread({ audioLoop() }, "sparecam-audio")
+        audioThread = thread
+        thread.start()
+    }
+
+    private fun stopAudio() {
+        audioThread?.interrupt()
+        audioThread = null
+    }
+
+    private fun audioLoop() {
+        val min = android.media.AudioRecord.getMinBufferSize(
+            48000,
+            android.media.AudioFormat.CHANNEL_IN_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (min <= 0) return
+        val record = android.media.AudioRecord(
+            android.media.MediaRecorder.AudioSource.MIC,
+            48000,
+            android.media.AudioFormat.CHANNEL_IN_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT,
+            min * 2,
+        )
+        if (record.state != android.media.AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            return
+        }
+        val buffer = ByteArray(1920)
+        try {
+            record.startRecording()
+            while (running.get() && _state.value.control.mic && !Thread.currentThread().isInterrupted) {
+                val read = record.read(buffer, 0, buffer.size)
+                if (read > 0 && clientConnected.get()) {
+                    val pcm = if (read == buffer.size) buffer else buffer.copyOf(read)
+                    writeFrame(FrameCodec.encodeAudio(System.currentTimeMillis() * 1000, 48000, 1, pcm))
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                record.stop()
+            } catch (_: Exception) {
+            }
+            record.release()
+        }
+    }
+
+    private fun writeFrame(bytes: ByteArray) {
+        val output = clientOut ?: return
+        synchronized(writeLock) {
+            try {
+                output.write(bytes)
+                output.flush()
+            } catch (_: Exception) {
+                closeClient()
+            }
+        }
+    }
+
+    private fun closeClient() {
+        clientConnected.set(false)
+        try {
+            clientSocket?.close()
+        } catch (_: Exception) {
+        }
+        clientSocket = null
+        clientOut = null
+    }
+
+    private fun readMessage(input: BufferedInputStream): StreamMessage {
+        val header = readExact(input, 4)
+        val length = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+        if (length < 1 || length > FrameCodec.MAX_BODY) error("bad length")
+        val body = readExact(input, length)
+        val framed = ByteArray(4 + length)
+        header.copyInto(framed)
+        body.copyInto(framed, 4)
+        return FrameCodec.decodeAll(framed).single()
+    }
+
+    private fun readExact(input: BufferedInputStream, size: Int): ByteArray {
+        val buffer = ByteArray(size)
+        var offset = 0
+        while (offset < size) {
+            val read = input.read(buffer, offset, size - offset)
+            if (read < 0) error("closed")
+            offset += read
+        }
+        return buffer
+    }
+
+    private fun publishIdleIdentity() {
+        _state.value = _state.value.copy(
+            deviceName = deviceName(),
+            ip = localIpv4(),
+            usbConnected = usbPlugged(),
+        )
+    }
+
+    private fun deviceName(): String {
+        val stored = if (Build.VERSION.SDK_INT >= 25) {
+            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        } else {
+            Settings.Global.getString(contentResolver, "device_name")
+        }
+        return stored?.takeIf { it.isNotBlank() } ?: Build.MODEL ?: "Android"
+    }
+
+    private fun usbPlugged(): Boolean {
+        val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        return plugged == BatteryManager.BATTERY_PLUGGED_USB
+    }
+
+    private fun localIpv4(): String {
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return ""
+        var fallback = ""
+        for (intf in interfaces) {
+            if (!intf.isUp || intf.isLoopback) continue
+            for (addr in intf.inetAddresses) {
+                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    val host = addr.hostAddress ?: continue
+                    if (addr.isSiteLocalAddress) return host
+                    fallback = host
+                }
+            }
+        }
+        return fallback
+    }
+
+    private fun notification(): Notification {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL_ID, "SpareCam", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("SpareCam is live")
+            .setContentText("Your phone camera is ready for the computer")
+            .setSmallIcon(R.drawable.ic_stat_sparecam)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun enterForeground() {
+        val notice = notification()
+        if (Build.VERSION.SDK_INT >= 30) {
+            startForeground(
+                NOTIFICATION_ID,
+                notice,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notice)
+        }
+    }
+
+    private fun acquireWakeLock() {
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        val lock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sparecam:stream")
+        lock.setReferenceCounted(false)
+        lock.acquire()
+        wakeLock = lock
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+    }
+
+    private data class PendingFrame(val ptsUs: Long, val width: Int, val height: Int, val jpeg: ByteArray)
+
+    private class ServiceLifecycleOwner : LifecycleOwner {
+        private val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+        fun start() { registry.currentState = Lifecycle.State.CREATED }
+        fun resume() { registry.currentState = Lifecycle.State.RESUMED }
+        fun destroy() { registry.currentState = Lifecycle.State.DESTROYED }
+    }
+
+    companion object {
+        const val ACTION_START = "com.sparecam.android.START"
+        const val ACTION_STOP = "com.sparecam.android.STOP"
+        private const val CHANNEL_ID = "sparecam"
+        private const val NOTIFICATION_ID = 4747
+    }
+}

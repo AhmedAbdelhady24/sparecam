@@ -1,0 +1,24 @@
+name: Windows
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Protocol tests
+        run: dotnet test windows/src/SpareCam.Protocol.Tests/SpareCam.Protocol.Tests.csproj
+      - name: Virtual camera
+        run: |
+          cmake -S windows/src/SpareCam.Source -B windows/src/SpareCam.Source/build -A x64
+          cmake --build windows/src/SpareCam.Source/build --config Release
+      - name: Desktop app
+        run: dotnet build windows/src/SpareCam.App/SpareCam.App.csproj -c Release
+      - name: Put the camera DLL next to the app
+        run: copy windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\src\SpareCam.App\bin\Release\net8.0-windows\

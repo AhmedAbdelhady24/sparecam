@@ -1,0 +1,12 @@
+<Application x:Class="SpareCam.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <SolidColorBrush x:Key="Ink" Color="#FF071311" />
+        <SolidColorBrush x:Key="Card" Color="#FF12201E" />
+        <SolidColorBrush x:Key="Foam" Color="#FFE7F6F3" />
+        <SolidColorBrush x:Key="Muted" Color="#FF9BB8B3" />
+        <SolidColorBrush x:Key="Accent" Color="#FF2BD4C3" />
+    </Application.Resources>
+</Application>

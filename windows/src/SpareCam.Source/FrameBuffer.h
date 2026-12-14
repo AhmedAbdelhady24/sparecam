@@ -1,0 +1,32 @@
+#pragma once
+
+#include <cstdint>
+#include <windows.h>
+
+// Local frame bus. See protocol/PROTOCOL.md. Packed so Swift and C# can share it.
+#pragma pack(push, 1)
+struct FrameHeader {
+    uint32_t magic;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint64_t frameIndex;
+    uint64_t ptsUs;
+    uint32_t flags;
+    uint32_t payloadBytes;
+};
+#pragma pack(pop)
+
+static_assert(sizeof(FrameHeader) == 40, "SpareCam frame header must be 40 bytes");
+
+constexpr uint32_t kFrameMagic = 0x4D435053;
+constexpr uint32_t kFrameFlagActive = 1;
+constexpr DWORD kFrameBytes = 4 * 1024 * 1024;
+
+// Creates the named mapping if this process does not already hold it.
+HRESULT FrameBufferEnsure();
+
+// Copies the latest NV12 frame. Returns S_FALSE when no frame has been published.
+HRESULT FrameBufferRead(uint8_t* dest, uint32_t destBytes, uint32_t* width, uint32_t* height, uint64_t* ptsUs);
+
+HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, int64_t ptsUs);

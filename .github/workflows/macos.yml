@@ -1,0 +1,15 @@
+name: macOS
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Protocol fixture
+        run: swiftc macos/Shared/Protocol.swift protocol/tools/CheckMain.swift -o /tmp/sparecam-check && /tmp/sparecam-check protocol/fixtures/golden.bin
+      - name: Compile without a signing identity
+        run: xcodebuild -project macos/SpareCam.xcodeproj -scheme SpareCam -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build
