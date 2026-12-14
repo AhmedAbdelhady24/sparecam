@@ -6,26 +6,27 @@ SpareCam turns an Android phone into a webcam. The phone captures the camera and
 
 This is a clean-room project. It does not use the DroidCam name, assets, or protocol.
 
-**Release packages:** [v0.1.0](https://github.com/AhmedAbdelhady24/sparecam/releases/tag/v0.1.0)
+**Release packages:** [v0.1.0](https://github.com/AhmedAbdelhady24/sparecam/releases/tag/v0.1.0) — Android APK, macOS `.dmg` / `.zip`, Windows `.exe` / `.zip`, and `SpareCam.ico`.
 
 ## Screenshots
 
 <p>
-  <img src="docs/screenshots/android-connect.png" width="220" alt="Android Connect page" />
-  <img src="docs/screenshots/android-picture.png" width="220" alt="Android Picture page" />
+  <img src="docs/screenshots/sparecam-ui.gif" width="220" alt="SpareCam Android UI: Camera, Connect, and Picture" />
 </p>
 
-Phone: Wi-Fi code and USB status on Connect; lens and stream controls on Picture.
+Phone walkthrough: camera preview with Start/Stop, Wi-Fi code on Connect, lens and stream controls on Picture.
 
 <p>
-  <img src="docs/screenshots/macos-connect.png" width="480" alt="macOS USB and Wi-Fi tabs" />
+  <img src="docs/screenshots/android-camera.png" width="180" alt="Android camera preview" />
+  <img src="docs/screenshots/android-connect.png" width="180" alt="Android Connect page" />
+  <img src="docs/screenshots/android-picture.png" width="180" alt="Android Picture page" />
 </p>
 
 <p>
-  <img src="docs/screenshots/macos-window.png" width="480" alt="macOS SpareCam window" />
+  <img src="docs/screenshots/macos-window.png" width="640" alt="macOS SpareCam window connected over USB" />
 </p>
 
-Desktop: USB / Wi-Fi tabs, stream info above, one connect button below the card.
+Desktop: USB / Wi-Fi chips, live phone preview, and one connect action under the card.
 
 ## What you need
 
@@ -92,11 +93,14 @@ cmake --build windows\src\SpareCam.Source\build --config Release
 
 dotnet publish windows\src\SpareCam.App\SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows\out
 copy windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
+mkdir windows\native 2>nul
+copy windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\native\
+dotnet publish windows\src\SpareCam.App\SpareCam.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o windows\out-exe
 ```
 
-Run `windows\out\SpareCam.exe`. Keep `SpareCam.Source.dll` next to the exe. If Teams does not list the camera, run once as administrator so the COM source registers for every user.
+Run `windows\out\SpareCam.exe`, or the single-file `windows\out-exe\SpareCam.exe` (embeds the virtual-camera DLL). For the folder build, keep `SpareCam.Source.dll` next to the exe. If Teams does not list the camera, run once as administrator so the COM source registers for every user.
 
-WPF and the virtual-camera DLL are Windows-only. Building them on macOS or Linux will not produce a working package; use a Windows machine or the [GitHub Actions Windows workflow](https://github.com/AhmedAbdelhady24/sparecam/actions/workflows/windows.yml) artifact.
+WPF and the virtual-camera DLL need a Windows toolchain (or the [GitHub Actions Windows workflow](https://github.com/AhmedAbdelhady24/sparecam/actions/workflows/windows.yml)). On macOS/Linux you can still produce a win-x64 single-file exe with the .NET SDK by setting `EnableWindowsTargeting=true` after copying a built `SpareCam.Source.dll` into `windows/native/`.
 
 ### macOS
 
@@ -117,6 +121,12 @@ xcodebuild -project macos/SpareCam.xcodeproj -scheme SpareCam \
 ```
 
 Copy the built `SpareCam.app` to `/Applications`, open it, and tap **Enable system camera**.
+
+Disk image from an installed app:
+
+```bash
+./macos/scripts/make-dmg.sh 0.1.0 /Applications/SpareCam.app
+```
 
 Unsigned / CI-style compile (preview + Wi-Fi/USB only, no virtual camera for other apps):
 

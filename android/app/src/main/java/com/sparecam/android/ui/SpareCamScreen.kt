@@ -247,68 +247,84 @@ private fun CameraStage(
             if (lightNav != null) controller?.isAppearanceLightNavigationBars = lightNav
         }
     }
-    Box(Modifier.fillMaxSize().background(if (lit) Color.White else Color.Black)) {
-        PreviewCard(
-            running = state.running,
-            rotation = control.normalizedRotation(),
-            mirror = control.mirror,
-            facing = control.facing,
-            onPreview = onPreview,
-            modifier = Modifier.fillMaxSize(),
-        )
-        if (lit) {
-            LightRing()
-        } else {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(160.dp)
-                    .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))),
+    val chromePad = 16.dp
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(if (lit) Color.White else Color.Black)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(top = chromePad, bottom = chromePad),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OverlayTool(
+                active = control.torch,
+                lit = lit,
+                description = if (control.torch) {
+                    if (control.facing == "front") "Screen light on" else "Flash on"
+                } else {
+                    if (control.facing == "front") "Screen light off" else "Flash off"
+                },
+                icon = if (control.torch) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                onClick = { onControl(control.copy(torch = !control.torch)) },
             )
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f)))),
+            Text(
+                state.status,
+                color = if (lit) ink else Color.White,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            )
+            OverlayTool(
+                active = control.mirror,
+                lit = lit,
+                description = if (control.mirror) "Mirror on" else "Mirror off",
+                icon = Icons.Filled.Flip,
+                onClick = { onControl(control.copy(mirror = !control.mirror)) },
             )
         }
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OverlayTool(
-                    active = control.torch,
-                    lit = lit,
-                    description = if (control.torch) {
-                        if (control.facing == "front") "Screen light on" else "Flash on"
-                    } else {
-                        if (control.facing == "front") "Screen light off" else "Flash off"
-                    },
-                    icon = if (control.torch) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                    onClick = { onControl(control.copy(torch = !control.torch)) },
+        Spacer(Modifier.height(chromePad))
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = chromePad)
+                .clip(RoundedCornerShape(28.dp)),
+        ) {
+            PreviewCard(
+                running = state.running,
+                rotation = control.normalizedRotation(),
+                mirror = control.mirror,
+                facing = control.facing,
+                onPreview = onPreview,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (lit) {
+                LightRing()
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .align(Alignment.TopCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent))),
                 )
-                Text(
-                    state.status,
-                    color = if (lit) ink else Color.White,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                )
-                OverlayTool(
-                    active = control.mirror,
-                    lit = lit,
-                    description = if (control.mirror) "Mirror on" else "Mirror off",
-                    icon = Icons.Filled.Flip,
-                    onClick = { onControl(control.copy(mirror = !control.mirror)) },
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
                 )
             }
-            Spacer(Modifier.weight(1f))
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 28.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 28.dp, end = 28.dp, bottom = chromePad),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -335,14 +351,15 @@ private fun CameraStage(
                     )
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                OverlayPage(Page.Camera, selected = true, lit = lit) {}
-                OverlayPage(Page.Connect, selected = false, lit = lit) { onPage(Page.Connect) }
-                OverlayPage(Page.Picture, selected = false, lit = lit) { onPage(Page.Picture) }
-            }
+        }
+        Spacer(Modifier.height(chromePad))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            OverlayPage(Page.Camera, selected = true, lit = lit) {}
+            OverlayPage(Page.Connect, selected = false, lit = lit) { onPage(Page.Connect) }
+            OverlayPage(Page.Picture, selected = false, lit = lit) { onPage(Page.Picture) }
         }
     }
 }
@@ -583,7 +600,8 @@ private fun PreviewCard(
                     modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation.toFloat() },
                     factory = { context ->
                         PreviewView(context).apply {
-                            scaleType = PreviewView.ScaleType.FIT_CENTER
+                            // Fill the preview card so letterboxing is even and controls stay on the picture.
+                            scaleType = PreviewView.ScaleType.FILL_CENTER
                             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                             onPreview(surfaceProvider)
                         }

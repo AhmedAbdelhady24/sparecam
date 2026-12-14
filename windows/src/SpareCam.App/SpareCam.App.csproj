@@ -16,6 +16,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="SpareCam.ico" />
+    <EmbeddedResource Include="..\..\native\SpareCam.Source.dll"
+                      Condition="Exists('..\..\native\SpareCam.Source.dll')"
+                      LogicalName="SpareCam.Source.dll" />
     <ProjectReference Include="..\SpareCam.Protocol\SpareCam.Protocol.csproj" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />

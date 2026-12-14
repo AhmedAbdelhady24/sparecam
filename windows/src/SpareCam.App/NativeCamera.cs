@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace SpareCam;
@@ -8,6 +9,7 @@ static class NativeCamera
     public static bool TryLoad(out string error)
     {
         error = "";
+        EnsureEmbeddedSource();
         var path = Locate();
         if (path == null)
         {
@@ -28,6 +30,37 @@ static class NativeCamera
     public static string LocateFolderHint()
     {
         return Locate() ?? Path.Combine(AppContext.BaseDirectory, "SpareCam.Source.dll");
+    }
+
+    private static void EnsureEmbeddedSource()
+    {
+        var dest = Path.Combine(AppContext.BaseDirectory, "SpareCam.Source.dll");
+        if (File.Exists(dest))
+        {
+            return;
+        }
+        var asm = Assembly.GetExecutingAssembly();
+        var name = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith("SpareCam.Source.dll", StringComparison.OrdinalIgnoreCase));
+        if (name == null)
+        {
+            return;
+        }
+        try
+        {
+            using var stream = asm.GetManifestResourceStream(name);
+            if (stream == null)
+            {
+                return;
+            }
+            Directory.CreateDirectory(AppContext.BaseDirectory);
+            using var file = File.Create(dest);
+            stream.CopyTo(file);
+        }
+        catch
+        {
+            // Leave Locate() to report a missing DLL.
+        }
     }
 
     private static string? Locate()
