@@ -190,11 +190,12 @@ jobs:
           icacls "C:\ProgramData\SpareCam" /grant "${user}:(OI)(CI)M" /grant "*S-1-5-19:(OI)(CI)M" /grant "*S-1-5-18:(OI)(CI)F" | Out-Null
 
           $wrapper = Join-Path $harnessDir "run.cmd"
-          @"
-@echo off
-"$harness" "$dll" > "$outLog" 2> "$errLog"
-echo %ERRORLEVEL%> "$exitFile"
-"@ | Set-Content -Path $wrapper -Encoding ASCII
+          $cmdLines = @(
+            '@echo off',
+            ('"{0}" "{1}" > "{2}" 2> "{3}"' -f $harness, $dll, $outLog, $errLog),
+            ('echo %ERRORLEVEL%> "{0}"' -f $exitFile)
+          )
+          Set-Content -Path $wrapper -Value $cmdLines -Encoding ASCII
 
           $task = "SpareCamInstalledE2E"
           schtasks /Delete /TN $task /F 2>$null | Out-Null
