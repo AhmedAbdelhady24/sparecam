@@ -92,7 +92,7 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -o windows/out-exe
-          Copy-Item windows\out-exe\SpareCam.exe SpareCam-windows-0.1.1.exe -Force
+          Copy-Item windows\out-exe\SpareCam.exe SpareCam-windows-0.1.3.exe -Force
       - name: Desktop app (installer payload)
         shell: pwsh
         run: |
@@ -104,7 +104,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
-          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.1.zip -Force
+          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.3.zip -Force
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
@@ -115,11 +115,11 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "ISCC.exe missing after choco install" }
           & $iscc "/DSourceDir=$PWD\windows\out-install" "$PWD\windows\installer\SpareCam.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
-          Get-Item SpareCam-windows-0.1.1-setup.exe | Format-List FullName, Length
+          Get-Item SpareCam-windows-0.1.3-setup.exe | Format-List FullName, Length
       - uses: actions/upload-artifact@v4
         with:
           name: SpareCam-windows
           path: |
-            SpareCam-windows-0.1.1.zip
-            SpareCam-windows-0.1.1.exe
-            SpareCam-windows-0.1.1-setup.exe
+            SpareCam-windows-0.1.3.zip
+            SpareCam-windows-0.1.3.exe
+            SpareCam-windows-0.1.3-setup.exe
