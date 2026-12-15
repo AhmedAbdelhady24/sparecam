@@ -7,6 +7,8 @@ EXPORTS
     DllUnregisterServer
     SpareCam_CreateFrameBuffer
     SpareCam_WriteFrame
+    SpareCam_ReadFrame
+    SpareCam_FrameBufferIsLocalFallback
     SpareCam_Register
     SpareCam_Unregister
     SpareCam_StartVirtualCamera

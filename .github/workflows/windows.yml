@@ -18,17 +18,22 @@ jobs:
         run: |
           cmake -S windows/src/SpareCam.Source -B windows/src/SpareCam.Source/build -A x64
           cmake --build windows/src/SpareCam.Source/build --config Release --target SpareCamSource SpareCamVCamSmoke
-      - name: Virtual camera smoke (Activate + Start)
+      - name: Virtual camera smoke (frames + Activate + Start)
         shell: pwsh
         run: |
           # Frame Server (LocalService) + Frame Server Monitor (LocalSystem) must be able to
           # LoadLibrary the media-source DLL. User-profile build dirs cause Start → E_ACCESSDENIED.
           # COM registration must be HKLM (not HKCU-only).
+          # Shared frames live under ProgramData; smoke also requires a cross-process read of marker bytes.
           $dir = "windows\src\SpareCam.Source\build\Release"
           $dll = Join-Path $dir "SpareCam.Source.dll"
           $smoke = Join-Path $dir "SpareCamVCamSmoke.exe"
           if (-not (Test-Path $dll)) { throw "Missing $dll" }
           if (-not (Test-Path $smoke)) { throw "Missing $smoke" }
+
+          $frameDir = "C:\ProgramData\SpareCam"
+          New-Item -ItemType Directory -Force -Path $frameDir | Out-Null
+          icacls $frameDir /grant "*S-1-1-0:(OI)(CI)M" /grant "*S-1-5-7:(OI)(CI)M" /grant "*S-1-5-18:(OI)(CI)M" | Out-Null
 
           $install = "C:\Program Files\SpareCamSmoke"
           New-Item -ItemType Directory -Force -Path $install | Out-Null
@@ -69,7 +74,7 @@ jobs:
 
           & $smoke $installedDll
           if ($LASTEXITCODE -ne 0) {
-            throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed e.g. E_ACCESSDENIED)"
+            throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed, 7=frame round-trip failed, 8=Local fallback)"
           }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out

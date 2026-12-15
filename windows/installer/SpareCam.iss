@@ -39,6 +39,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
+[Dirs]
+; Shared NV12 bus between the desktop app and Frame Server (session 0).
+Name: "{commonappdata}\{#MyAppName}"; Permissions: users-modify
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
