@@ -44,6 +44,7 @@ add_executable(SpareCamVCamCaptureE2E VCamCaptureE2E.cpp)
 target_compile_features(SpareCamVCamCaptureE2E PRIVATE cxx_std_17)
 target_compile_definitions(SpareCamVCamCaptureE2E PRIVATE UNICODE _UNICODE)
 target_link_libraries(SpareCamVCamCaptureE2E PRIVATE
+  mf
   mfplat
   mfreadwrite
   mfuuid
