@@ -52,8 +52,13 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+; Drop stale COM registrations from older portable/dev builds (HKCU + HKLM) before regsvr32.
+Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Classes\CLSID\{{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}}"" /f"; StatusMsg: "Clearing per-user SpareCam COM registration..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\reg.exe"; Parameters: "delete ""HKLM\Software\Classes\CLSID\{{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}}"" /f"; StatusMsg: "Clearing machine SpareCam COM registration..."; Flags: runhidden waituntilterminated
+; Stale frame.dat with a protected ACL (no Local Service) kept Teams black across upgrades.
+Filename: "{sys}\cmd.exe"; Parameters: "/c if exist ""{commonappdata}\{#MyAppName}\frame.dat"" del /f /q ""{commonappdata}\{#MyAppName}\frame.dat"""; StatusMsg: "Resetting shared frame file..."; Flags: runhidden waituntilterminated
 ; Local Service (S-1-5-19) must read/write frame.dat — users-modify alone left Teams black.
-Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\{#MyAppName}"" /grant *S-1-5-19:(OI)(CI)M /grant *S-1-5-18:(OI)(CI)F /T"; StatusMsg: "Allowing Frame Server to read camera frames..."; Flags: runhidden waituntilterminated
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\{#MyAppName}"" /grant *S-1-5-19:(OI)(CI)M /grant *S-1-5-18:(OI)(CI)F /grant *S-1-5-32-545:(OI)(CI)M /T"; StatusMsg: "Allowing Frame Server to read camera frames..."; Flags: runhidden waituntilterminated
 ; DllRegisterServer writes the media-source CLSID (HKLM when elevated).
 Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\SpareCam.Source.dll"""; StatusMsg: "Registering the SpareCam virtual camera..."; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch SpareCam"; Flags: nowait postinstall skipifsilent

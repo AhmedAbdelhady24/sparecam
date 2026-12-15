@@ -40,7 +40,21 @@ target_link_libraries(SpareCamVCamSmoke PRIVATE
   uuid
 )
 
+add_executable(SpareCamVCamCaptureE2E VCamCaptureE2E.cpp)
+target_compile_features(SpareCamVCamCaptureE2E PRIVATE cxx_std_17)
+target_compile_definitions(SpareCamVCamCaptureE2E PRIVATE UNICODE _UNICODE)
+target_link_libraries(SpareCamVCamCaptureE2E PRIVATE
+  mfplat
+  mfreadwrite
+  mfuuid
+  mfsensorgroup
+  ole32
+  oleaut32
+  uuid
+)
+
 if(MSVC)
   target_compile_options(SpareCamSource PRIVATE /W3 /EHsc)
   target_compile_options(SpareCamVCamSmoke PRIVATE /W3 /EHsc)
+  target_compile_options(SpareCamVCamCaptureE2E PRIVATE /W3 /EHsc)
 endif()

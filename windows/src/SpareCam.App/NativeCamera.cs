@@ -87,6 +87,9 @@ static class NativeCamera
     public static extern int SpareCam_Register();
 
     [DllImport("SpareCam.Source.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int SpareCam_IsElevated();
+
+    [DllImport("SpareCam.Source.dll", CallingConvention = CallingConvention.Cdecl)]
     public static extern int SpareCam_StartVirtualCamera();
 
     [DllImport("SpareCam.Source.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode)]

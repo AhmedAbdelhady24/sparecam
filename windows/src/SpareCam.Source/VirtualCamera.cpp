@@ -14,8 +14,23 @@ HANDLE g_stop = nullptr;
 HRESULT g_startHr = E_FAIL;
 wchar_t g_startStage[96] = L"";
 
+const wchar_t* kCameraName = L"SpareCam";
+const wchar_t* kSourceId = L"{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}";
+
 void SetStage(const wchar_t* stage) {
     wcsncpy_s(g_startStage, stage, _TRUNCATE);
+}
+
+bool ProcessIsElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    const BOOL ok = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size);
+    CloseHandle(token);
+    return ok && elevation.TokenIsElevated != 0;
 }
 
 HRESULT ValidateSourceActivation() {
@@ -85,6 +100,62 @@ HRESULT ValidateSourceActivation() {
     return hr;
 }
 
+HRESULT CreateAndStartCamera(IMFVirtualCamera** cameraOut) {
+    *cameraOut = nullptr;
+
+    // Drop any prior session camera with the same parameters so an elevated re-register
+    // does not fight a leftover CurrentUser instance from a normal-user launch.
+    IMFVirtualCamera* existing = nullptr;
+    if (SUCCEEDED(MFCreateVirtualCamera(
+            MFVirtualCameraType_SoftwareCameraSource,
+            MFVirtualCameraLifetime_Session,
+            MFVirtualCameraAccess_CurrentUser,
+            kCameraName,
+            kSourceId,
+            nullptr,
+            0,
+            &existing)) &&
+        existing) {
+        existing->Stop();
+        existing->Remove();
+        existing->Shutdown();
+        existing->Release();
+    }
+
+    SetStage(L"MFCreateVirtualCamera");
+    IMFVirtualCamera* camera = nullptr;
+    HRESULT hr = MFCreateVirtualCamera(
+        MFVirtualCameraType_SoftwareCameraSource,
+        MFVirtualCameraLifetime_Session,
+        MFVirtualCameraAccess_CurrentUser,
+        kCameraName,
+        kSourceId,
+        nullptr,
+        0,
+        &camera);
+    if (FAILED(hr)) {
+        return hr;
+    }
+
+    // Software-only source: do not request associated physical camera sources.
+    SetStage(L"IMFVirtualCamera::Start");
+    hr = camera->Start(nullptr);
+    if (FAILED(hr)) {
+        // Elevated "Run as administrator" uses a different filtered token. Frame Server
+        // often returns E_NOINTERFACE from Start for CurrentUser cameras created elevated
+        // even though in-process Activate works. Caller should re-register then relaunch
+        // without elevation.
+        if (ProcessIsElevated() && hr == static_cast<HRESULT>(0x80004002L)) {
+            SetStage(L"IMFVirtualCamera::Start (elevated; relaunch without admin)");
+        }
+        camera->Shutdown();
+        camera->Release();
+        return hr;
+    }
+    *cameraOut = camera;
+    return S_OK;
+}
+
 DWORD WINAPI CameraThread(LPVOID) {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const bool uninit = SUCCEEDED(co);
@@ -93,21 +164,7 @@ DWORD WINAPI CameraThread(LPVOID) {
     HRESULT hr = ValidateSourceActivation();
     IMFVirtualCamera* camera = nullptr;
     if (SUCCEEDED(hr)) {
-        SetStage(L"MFCreateVirtualCamera");
-        hr = MFCreateVirtualCamera(
-            MFVirtualCameraType_SoftwareCameraSource,
-            MFVirtualCameraLifetime_Session,
-            MFVirtualCameraAccess_CurrentUser,
-            L"SpareCam",
-            L"{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}",
-            nullptr,
-            0,
-            &camera);
-    }
-    if (SUCCEEDED(hr)) {
-        // Software-only source: do not request associated physical camera sources.
-        SetStage(L"IMFVirtualCamera::Start");
-        hr = camera->Start(nullptr);
+        hr = CreateAndStartCamera(&camera);
     }
     g_startHr = hr;
     if (SUCCEEDED(hr)) {
@@ -118,8 +175,6 @@ DWORD WINAPI CameraThread(LPVOID) {
         WaitForSingleObject(g_stop, INFINITE);
         camera->Stop();
         camera->Shutdown();
-        camera->Release();
-    } else if (camera) {
         camera->Release();
     }
     MFShutdown();
