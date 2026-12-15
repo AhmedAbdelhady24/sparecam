@@ -6,7 +6,7 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -17,7 +17,60 @@ jobs:
       - name: Virtual camera
         run: |
           cmake -S windows/src/SpareCam.Source -B windows/src/SpareCam.Source/build -A x64
-          cmake --build windows/src/SpareCam.Source/build --config Release
+          cmake --build windows/src/SpareCam.Source/build --config Release --target SpareCamSource SpareCamVCamSmoke
+      - name: Virtual camera smoke (Activate + Start)
+        shell: pwsh
+        run: |
+          # Frame Server (LocalService) + Frame Server Monitor (LocalSystem) must be able to
+          # LoadLibrary the media-source DLL. User-profile build dirs cause Start → E_ACCESSDENIED.
+          # COM registration must be HKLM (not HKCU-only).
+          $dir = "windows\src\SpareCam.Source\build\Release"
+          $dll = Join-Path $dir "SpareCam.Source.dll"
+          $smoke = Join-Path $dir "SpareCamVCamSmoke.exe"
+          if (-not (Test-Path $dll)) { throw "Missing $dll" }
+          if (-not (Test-Path $smoke)) { throw "Missing $smoke" }
+
+          $install = "C:\Program Files\SpareCamSmoke"
+          New-Item -ItemType Directory -Force -Path $install | Out-Null
+          Copy-Item $dll (Join-Path $install "SpareCam.Source.dll") -Force
+          $installedDll = Join-Path $install "SpareCam.Source.dll"
+          icacls $install /grant "*S-1-1-0:(OI)(CI)RX" /grant "*S-1-5-7:(OI)(CI)RX" /grant "*S-1-5-18:(OI)(CI)RX" /grant "*S-1-5-11:(OI)(CI)RX" | Out-Null
+
+          # Privacy: allow webcam for packaged + desktop (NonPackaged) callers.
+          $webcamRoots = @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam",
+            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+          )
+          foreach ($root in $webcamRoots) {
+            New-Item -Path $root -Force | Out-Null
+            New-ItemProperty -Path $root -Name Value -Value Allow -PropertyType String -Force | Out-Null
+            $non = Join-Path $root "NonPackaged"
+            New-Item -Path $non -Force | Out-Null
+            New-ItemProperty -Path $non -Name Value -Value Allow -PropertyType String -Force | Out-Null
+          }
+
+          Write-Host "Admin:" ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          & "$env:SystemRoot\System32\regsvr32.exe" /s $installedDll
+          if ($LASTEXITCODE -ne 0) { throw "regsvr32 failed: $LASTEXITCODE" }
+
+          $clsid = "{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}"
+          $hklm = "HKLM:\Software\Classes\CLSID\$clsid\InprocServer32"
+          if (-not (Test-Path $hklm)) { throw "Missing HKLM InprocServer32 after regsvr32" }
+          $inproc = (Get-ItemProperty $hklm).'(default)'
+          Write-Host "HKLM InprocServer32:" $inproc
+          if ($inproc -notlike "*\Program Files\SpareCamSmoke\SpareCam.Source.dll") {
+            throw "HKLM InprocServer32 is not the Program Files DLL: $inproc"
+          }
+
+          Write-Host "OS:" ([System.Environment]::OSVersion.VersionString)
+          Write-Host "Smoke DLL:" $installedDll
+          Get-Service | Where-Object { $_.Name -match 'Frame|Camera' -or $_.DisplayName -match 'Frame|Camera' } |
+            Format-Table Name, Status, StartType -AutoSize | Out-String | Write-Host
+
+          & $smoke $installedDll
+          if ($LASTEXITCODE -ne 0) {
+            throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed e.g. E_ACCESSDENIED)"
+          }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out
       - name: Desktop app (single-file exe)
@@ -30,7 +83,7 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -o windows/out-exe
-          Copy-Item windows\out-exe\SpareCam.exe SpareCam-windows-0.1.0.exe -Force
+          Copy-Item windows\out-exe\SpareCam.exe SpareCam-windows-0.1.1.exe -Force
       - name: Desktop app (installer payload)
         shell: pwsh
         run: |
@@ -42,7 +95,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
-          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.0.zip -Force
+          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.1.zip -Force
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
@@ -53,11 +106,11 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "ISCC.exe missing after choco install" }
           & $iscc "/DSourceDir=$PWD\windows\out-install" "$PWD\windows\installer\SpareCam.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
-          Get-Item SpareCam-windows-0.1.0-setup.exe | Format-List FullName, Length
+          Get-Item SpareCam-windows-0.1.1-setup.exe | Format-List FullName, Length
       - uses: actions/upload-artifact@v4
         with:
           name: SpareCam-windows
           path: |
-            SpareCam-windows-0.1.0.zip
-            SpareCam-windows-0.1.0.exe
-            SpareCam-windows-0.1.0-setup.exe
+            SpareCam-windows-0.1.1.zip
+            SpareCam-windows-0.1.1.exe
+            SpareCam-windows-0.1.1-setup.exe

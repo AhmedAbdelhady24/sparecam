@@ -584,6 +584,117 @@ STDMETHODIMP SpareCamStream::RequestSample(IUnknown* token) {
     return hr;
 }
 
+// Frame Server CoCreates the virtual-camera CLSID as IMFActivate, then ActivateObject.
+// Returning only IMFMediaSource from the class factory makes Start fail with E_NOINTERFACE.
+class SpareCamActivate : public IMFActivate {
+public:
+    SpareCamActivate() : ref_(1) {
+        LockModule();
+        MFCreateAttributes(&store_, 8);
+    }
+    ~SpareCamActivate() {
+        DetachObject();
+        if (store_) {
+            store_->Release();
+            store_ = nullptr;
+        }
+        UnlockModule();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        if (riid == IID_IUnknown || riid == IID_IMFAttributes || riid == IID_IMFActivate) {
+            *ppv = static_cast<IMFActivate*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&ref_); }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG n = InterlockedDecrement(&ref_);
+        if (n == 0) delete this;
+        return n;
+    }
+
+    STDMETHODIMP ActivateObject(REFIID riid, void** ppv) override {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+
+        if (!source_) {
+            IMFMediaSource* source = nullptr;
+            HRESULT hr = CreateSpareCamSource(&source);
+            if (FAILED(hr)) return hr;
+
+            // Pipeline attributes set on the activate must land on the source store.
+            IMFMediaSourceEx* sourceEx = nullptr;
+            if (SUCCEEDED(source->QueryInterface(IID_PPV_ARGS(&sourceEx)))) {
+                IMFAttributes* sourceAttrs = nullptr;
+                if (SUCCEEDED(sourceEx->GetSourceAttributes(&sourceAttrs))) {
+                    if (store_) {
+                        store_->CopyAllItems(sourceAttrs);
+                    }
+                    sourceAttrs->Release();
+                }
+                sourceEx->Release();
+            }
+            source_ = source;
+        }
+
+        return source_->QueryInterface(riid, ppv);
+    }
+    STDMETHODIMP ShutdownObject() override {
+        if (source_) {
+            source_->Shutdown();
+        }
+        return S_OK;
+    }
+    STDMETHODIMP DetachObject() override {
+        if (source_) {
+            source_->Release();
+            source_ = nullptr;
+        }
+        return S_OK;
+    }
+
+    STDMETHODIMP GetItem(REFGUID k, PROPVARIANT* v) override { return store_ ? store_->GetItem(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetItemType(REFGUID k, MF_ATTRIBUTE_TYPE* t) override { return store_ ? store_->GetItemType(k, t) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP CompareItem(REFGUID k, REFPROPVARIANT v, BOOL* r) override { return store_ ? store_->CompareItem(k, v, r) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP Compare(IMFAttributes* a, MF_ATTRIBUTES_MATCH_TYPE m, BOOL* r) override { return store_ ? store_->Compare(a, m, r) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetUINT32(REFGUID k, UINT32* v) override { return store_ ? store_->GetUINT32(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetUINT64(REFGUID k, UINT64* v) override { return store_ ? store_->GetUINT64(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetDouble(REFGUID k, double* v) override { return store_ ? store_->GetDouble(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetGUID(REFGUID k, GUID* v) override { return store_ ? store_->GetGUID(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetStringLength(REFGUID k, UINT32* v) override { return store_ ? store_->GetStringLength(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetString(REFGUID k, LPWSTR v, UINT32 s, UINT32* l) override { return store_ ? store_->GetString(k, v, s, l) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetAllocatedString(REFGUID k, LPWSTR* v, UINT32* l) override { return store_ ? store_->GetAllocatedString(k, v, l) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetBlobSize(REFGUID k, UINT32* v) override { return store_ ? store_->GetBlobSize(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetBlob(REFGUID k, UINT8* v, UINT32 s, UINT32* l) override { return store_ ? store_->GetBlob(k, v, s, l) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetAllocatedBlob(REFGUID k, UINT8** v, UINT32* l) override { return store_ ? store_->GetAllocatedBlob(k, v, l) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetUnknown(REFGUID k, REFIID i, LPVOID* v) override { return store_ ? store_->GetUnknown(k, i, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetItem(REFGUID k, REFPROPVARIANT v) override { return store_ ? store_->SetItem(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP DeleteItem(REFGUID k) override { return store_ ? store_->DeleteItem(k) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP DeleteAllItems() override { return store_ ? store_->DeleteAllItems() : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetUINT32(REFGUID k, UINT32 v) override { return store_ ? store_->SetUINT32(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetUINT64(REFGUID k, UINT64 v) override { return store_ ? store_->SetUINT64(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetDouble(REFGUID k, double v) override { return store_ ? store_->SetDouble(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetGUID(REFGUID k, REFGUID v) override { return store_ ? store_->SetGUID(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetString(REFGUID k, LPCWSTR v) override { return store_ ? store_->SetString(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetBlob(REFGUID k, const UINT8* v, UINT32 s) override { return store_ ? store_->SetBlob(k, v, s) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP SetUnknown(REFGUID k, IUnknown* v) override { return store_ ? store_->SetUnknown(k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP LockStore() override { return store_ ? store_->LockStore() : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP UnlockStore() override { return store_ ? store_->UnlockStore() : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetCount(UINT32* c) override { return store_ ? store_->GetCount(c) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP GetItemByIndex(UINT32 i, GUID* k, PROPVARIANT* v) override { return store_ ? store_->GetItemByIndex(i, k, v) : MF_E_NOT_INITIALIZED; }
+    STDMETHODIMP CopyAllItems(IMFAttributes* d) override { return store_ ? store_->CopyAllItems(d) : MF_E_NOT_INITIALIZED; }
+
+private:
+    long ref_;
+    IMFAttributes* store_ = nullptr;
+    IMFMediaSource* source_ = nullptr;
+};
+
 class ClassFactory : public IClassFactory {
 public:
     ClassFactory() : ref_(1) { LockModule(); }
@@ -606,11 +717,12 @@ public:
     }
     STDMETHODIMP CreateInstance(IUnknown* outer, REFIID riid, void** ppv) override {
         if (outer) return CLASS_E_NOAGGREGATION;
-        IMFMediaSource* source = nullptr;
-        HRESULT hr = CreateSpareCamSource(&source);
-        if (FAILED(hr)) return hr;
-        hr = source->QueryInterface(riid, ppv);
-        source->Release();
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        auto* activate = new (std::nothrow) SpareCamActivate();
+        if (!activate) return E_OUTOFMEMORY;
+        const HRESULT hr = activate->QueryInterface(riid, ppv);
+        activate->Release();
         return hr;
     }
     STDMETHODIMP LockServer(BOOL lock) override {

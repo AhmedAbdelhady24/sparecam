@@ -19,23 +19,23 @@ void SetStage(const wchar_t* stage) {
 }
 
 HRESULT ValidateSourceActivation() {
-    SetStage(L"CoCreateInstance");
-    IUnknown* unknown = nullptr;
+    // Mirror Frame Server: CoCreate IMFActivate, then ActivateObject(IMFMediaSourceEx).
+    SetStage(L"CoCreateInstance(IMFActivate)");
+    IMFActivate* activate = nullptr;
     HRESULT hr = CoCreateInstance(
         SpareCamSourceClsid(),
         nullptr,
         CLSCTX_INPROC_SERVER,
-        IID_IUnknown,
-        reinterpret_cast<void**>(&unknown));
+        IID_PPV_ARGS(&activate));
     if (FAILED(hr)) {
         return hr;
     }
 
-    SetStage(L"QI(IMFMediaSourceEx)");
+    SetStage(L"IMFActivate::ActivateObject(IMFMediaSourceEx)");
     IMFMediaSourceEx* sourceEx = nullptr;
-    hr = unknown->QueryInterface(IID_PPV_ARGS(&sourceEx));
+    hr = activate->ActivateObject(IID_PPV_ARGS(&sourceEx));
     if (FAILED(hr)) {
-        unknown->Release();
+        activate->Release();
         return hr;
     }
 
@@ -43,8 +43,9 @@ HRESULT ValidateSourceActivation() {
     IMFGetService* getService = nullptr;
     hr = sourceEx->QueryInterface(IID_PPV_ARGS(&getService));
     if (FAILED(hr)) {
+        sourceEx->Shutdown();
         sourceEx->Release();
-        unknown->Release();
+        activate->Release();
         return hr;
     }
     getService->Release();
@@ -53,8 +54,9 @@ HRESULT ValidateSourceActivation() {
     IKsControl* ks = nullptr;
     hr = sourceEx->QueryInterface(__uuidof(IKsControl), reinterpret_cast<void**>(&ks));
     if (FAILED(hr)) {
+        sourceEx->Shutdown();
         sourceEx->Release();
-        unknown->Release();
+        activate->Release();
         return hr;
     }
     ks->Release();
@@ -63,8 +65,9 @@ HRESULT ValidateSourceActivation() {
     IMFSampleAllocatorControl* allocator = nullptr;
     hr = sourceEx->QueryInterface(IID_PPV_ARGS(&allocator));
     if (FAILED(hr)) {
+        sourceEx->Shutdown();
         sourceEx->Release();
-        unknown->Release();
+        activate->Release();
         return hr;
     }
     allocator->Release();
@@ -77,7 +80,8 @@ HRESULT ValidateSourceActivation() {
     }
     sourceEx->Shutdown();
     sourceEx->Release();
-    unknown->Release();
+    activate->ShutdownObject();
+    activate->Release();
     return hr;
 }
 
@@ -101,8 +105,7 @@ DWORD WINAPI CameraThread(LPVOID) {
             &camera);
     }
     if (SUCCEEDED(hr)) {
-        // Align with Microsoft's VirtualCamera sample.
-        camera->SetUINT32(MF_VIRTUALCAMERA_PROVIDE_ASSOCIATED_CAMERA_SOURCES, 1);
+        // Software-only source: do not request associated physical camera sources.
         SetStage(L"IMFVirtualCamera::Start");
         hr = camera->Start(nullptr);
     }

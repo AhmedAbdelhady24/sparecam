@@ -1,18 +1,57 @@
 #include "FrameBuffer.h"
 
 #include <cstring>
+#include <shlobj.h>
+#include <string>
 
 namespace {
+HANDLE g_file = INVALID_HANDLE_VALUE;
 HANDLE g_mapping = nullptr;
 HANDLE g_mutex = nullptr;
 FrameHeader* g_view = nullptr;
 
+void FillEveryoneSa(SECURITY_DESCRIPTOR* sd, SECURITY_ATTRIBUTES* sa) {
+    InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
+    SetSecurityDescriptorDacl(sd, TRUE, nullptr, FALSE);
+    sa->nLength = sizeof(*sa);
+    sa->lpSecurityDescriptor = sd;
+    sa->bInheritHandle = FALSE;
+}
+
+// Frame Server (session 0 / LocalService) and the desktop app (interactive session)
+// must share frames. Named Local\ objects do not cross sessions, and Global\ requires
+// SeCreateGlobalPrivilege. File-backed mapping under ProgramData works for both.
+std::wstring FrameFilePath() {
+    wchar_t programData[MAX_PATH] = {};
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, programData))) {
+        return L"C:\\ProgramData\\SpareCam\\frame.dat";
+    }
+    return std::wstring(programData) + L"\\SpareCam\\frame.dat";
+}
+
+HRESULT EnsureFrameDirectory(const std::wstring& filePath) {
+    const size_t slash = filePath.find_last_of(L'\\');
+    if (slash == std::wstring::npos) return E_UNEXPECTED;
+    const std::wstring dir = filePath.substr(0, slash);
+    SECURITY_DESCRIPTOR sd;
+    SECURITY_ATTRIBUTES sa;
+    FillEveryoneSa(&sd, &sa);
+    if (!CreateDirectoryW(dir.c_str(), &sa) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    return S_OK;
+}
+
 HANDLE CreateEveryoneMutex() {
     SECURITY_DESCRIPTOR sd;
-    InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
-    SetSecurityDescriptorDacl(&sd, TRUE, nullptr, FALSE);
-    SECURITY_ATTRIBUTES sa{sizeof(sa), &sd, FALSE};
-    return CreateMutexW(&sa, FALSE, L"Local\\SpareCamFrameMutex");
+    SECURITY_ATTRIBUTES sa;
+    FillEveryoneSa(&sd, &sa);
+    // Prefer Global so Frame Server and the app share one lock; fall back if denied.
+    HANDLE mutex = CreateMutexW(&sa, FALSE, L"Global\\SpareCamFrameMutex");
+    if (!mutex) {
+        mutex = CreateMutexW(&sa, FALSE, L"Local\\SpareCamFrameMutex");
+    }
+    return mutex;
 }
 }
 
@@ -20,21 +59,41 @@ HRESULT FrameBufferEnsure() {
     if (g_view) {
         return S_OK;
     }
+    const std::wstring path = FrameFilePath();
+    HRESULT hr = EnsureFrameDirectory(path);
+    if (FAILED(hr)) return hr;
+
     SECURITY_DESCRIPTOR sd;
-    InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
-    SetSecurityDescriptorDacl(&sd, TRUE, nullptr, FALSE);
-    SECURITY_ATTRIBUTES sa{sizeof(sa), &sd, FALSE};
-    g_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, kFrameBytes, L"Local\\SpareCamFrame");
+    SECURITY_ATTRIBUTES sa;
+    FillEveryoneSa(&sd, &sa);
+    g_file = CreateFileW(
+        path.c_str(),
+        GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa,
+        OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (g_file == INVALID_HANDLE_VALUE) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    LARGE_INTEGER size;
+    size.QuadPart = static_cast<LONGLONG>(kFrameBytes);
+    if (!SetFilePointerEx(g_file, size, nullptr, FILE_BEGIN) || !SetEndOfFile(g_file)) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    g_mapping = CreateFileMappingW(g_file, &sa, PAGE_READWRITE, 0, kFrameBytes, nullptr);
     if (!g_mapping) {
         return HRESULT_FROM_WIN32(GetLastError());
     }
-    const DWORD mapStatus = GetLastError();
     g_view = static_cast<FrameHeader*>(MapViewOfFile(g_mapping, FILE_MAP_ALL_ACCESS, 0, 0, kFrameBytes));
     if (!g_view) {
         return HRESULT_FROM_WIN32(GetLastError());
     }
     g_mutex = CreateEveryoneMutex();
-    if (mapStatus != ERROR_ALREADY_EXISTS) {
+    if (GetFileSize(g_file, nullptr) == kFrameBytes && g_view->magic != kFrameMagic) {
         ZeroMemory(g_view, sizeof(FrameHeader));
     }
     return S_OK;
