@@ -192,8 +192,8 @@ jobs:
           $wrapper = Join-Path $harnessDir "run.cmd"
           $cmdLines = @(
             '@echo off',
-            ('"{0}" "{1}" > "{2}" 2> "{3}"' -f $harness, $dll, $outLog, $errLog),
-            ('echo %ERRORLEVEL%> "{0}"' -f $exitFile)
+            ('"{0}" "{1}" >"{2}" 2>"{3}"' -f $harness, $dll, $outLog, $errLog),
+            ('echo %ERRORLEVEL% >"{0}"' -f $exitFile)
           )
           Set-Content -Path $wrapper -Value $cmdLines -Encoding ASCII
 
@@ -253,7 +253,7 @@ jobs:
           Write-Host "--- user stderr ---"
           if (Test-Path $errLog) { Get-Content $errLog | Write-Host }
           Write-Host "Normal-user CaptureE2E exit=$userExit"
-          Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+          schtasks /Delete /TN $task /F 2>$null | Out-Null
           if ($userExit -ne 0) {
             throw "Normal-user installed CaptureE2E failed with exit $userExit (must be 0: Start + non-black MF samples)"
           }
