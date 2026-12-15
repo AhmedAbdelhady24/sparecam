@@ -138,6 +138,19 @@ extern "C" __declspec(dllexport) int SpareCam_WriteFrame(int width, int height, 
     return FrameBufferWrite(width, height, nv12, size, ptsUs);
 }
 
+extern "C" __declspec(dllexport) int SpareCam_ReadFrame(
+    uint8_t* dest,
+    uint32_t destBytes,
+    uint32_t* width,
+    uint32_t* height,
+    uint64_t* ptsUs) {
+    return FrameBufferRead(dest, destBytes, width, height, ptsUs);
+}
+
+extern "C" __declspec(dllexport) int SpareCam_FrameBufferIsLocalFallback() {
+    return FrameBufferUsedLocalFallback() ? 1 : 0;
+}
+
 extern "C" __declspec(dllexport) int SpareCam_StartVirtualCamera() {
     if (g_thread) {
         return g_startHr;
