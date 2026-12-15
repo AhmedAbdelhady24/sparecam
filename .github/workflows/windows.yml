@@ -14,6 +14,8 @@ jobs:
           dotnet-version: 8.0.x
       - name: Protocol tests
         run: dotnet test windows/src/SpareCam.Protocol.Tests/SpareCam.Protocol.Tests.csproj
+      - name: App preview tests
+        run: dotnet test windows/src/SpareCam.App.Tests/SpareCam.App.Tests.csproj --logger "console;verbosity=detailed"
       - name: Virtual camera
         run: |
           cmake -S windows/src/SpareCam.Source -B windows/src/SpareCam.Source/build -A x64

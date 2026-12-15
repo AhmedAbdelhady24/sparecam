@@ -144,30 +144,26 @@ public partial class MainWindow : Window
 
     private void OnVideo(byte[] jpeg, int width, int height, long ptsUs)
     {
-        try
+        var bitmap = VideoPreview.TryCreateBitmap(jpeg, out var error);
+        if (bitmap == null)
         {
-            using var stream = new System.IO.MemoryStream(jpeg);
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit();
-            bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.StreamSource = stream;
-            bitmap.EndInit();
-            bitmap.Freeze();
-            Preview.Source = bitmap;
-            PreviewHint.Visibility = Visibility.Collapsed;
-            var nowUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000;
-            var delay = (nowUs - ptsUs) / 1000.0;
-            Latency.Text = delay is > -2000 and < 10000 ? $"Delay {delay:0} ms" : "Delay —";
-            if (_cameraReady)
+            if (!string.IsNullOrWhiteSpace(error))
             {
-                var (targetW, targetH) = Nv12.TargetSize(width, height);
-                var nv12 = Nv12.FromJpeg(jpeg, targetW, targetH);
-                NativeCamera.SpareCam_WriteFrame(targetW, targetH, nv12, nv12.Length, ptsUs);
+                Status.Text = error;
             }
+            return;
         }
-        catch (Exception error)
+
+        Preview.Source = bitmap;
+        PreviewHint.Visibility = Visibility.Collapsed;
+        var nowUs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000;
+        var delay = (nowUs - ptsUs) / 1000.0;
+        Latency.Text = delay is > -2000 and < 10000 ? $"Delay {delay:0} ms" : "Delay —";
+
+        // Never decode NV12 / WriteFrame on the UI thread — that blocked paints once Start succeeded.
+        if (_cameraReady)
         {
-            Status.Text = error.Message;
+            VideoPreview.QueueVirtualCameraFrame(jpeg, width, height, ptsUs);
         }
     }
 
