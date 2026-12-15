@@ -227,15 +227,16 @@ jobs:
           Write-Host "Granted SeBatchLogonRight to $account ($sid)"
 
           $task = "SpareCamInstalledE2E"
-          Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
-          $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"$wrapper`""
-          # ST in the past is fine for Register+Start; use Password logon as the limited user.
-          $principal = New-ScheduledTaskPrincipal -UserId $account -LogonType Password -RunLevel Limited
-          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-          Register-ScheduledTask -TaskName $task -Action $action -Principal $principal -Settings $settings -Password $passPlain -Force | Out-Null
+          schtasks /Delete /TN $task /F 2>$null | Out-Null
+          # After SeBatchLogonRight, password tasks can start. Use a future /ST then /Run immediately.
+          $st = (Get-Date).AddMinutes(5).ToString("HH:mm")
+          $tr = "cmd.exe /c `"$wrapper`""
+          & schtasks /Create /TN $task /TR $tr /SC ONCE /ST $st /RU $account /RP $passPlain /RL LIMITED /F
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Create failed: $LASTEXITCODE" }
 
           Write-Host "=== Normal-user CaptureE2E (scheduled task) ==="
-          Start-ScheduledTask -TaskName $task
+          & schtasks /Run /TN $task
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Run failed: $LASTEXITCODE" }
 
           $deadline = (Get-Date).AddMinutes(3)
           while ((Get-Date) -lt $deadline -and -not (Test-Path $exitFile)) {
