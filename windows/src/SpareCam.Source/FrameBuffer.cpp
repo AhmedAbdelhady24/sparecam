@@ -1,6 +1,8 @@
 #include "FrameBuffer.h"
 
+#include <aclapi.h>
 #include <cstring>
+#include <sddl.h>
 #include <shlobj.h>
 #include <string>
 #include <vector>
@@ -11,6 +13,7 @@ HANDLE g_mapping = nullptr;
 HANDLE g_mutex = nullptr;
 FrameHeader* g_view = nullptr;
 bool g_usedLocalFallback = false;
+std::wstring g_mappedPath;
 
 void FillEveryoneSa(SECURITY_DESCRIPTOR* sd, SECURITY_ATTRIBUTES* sa) {
     InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
@@ -36,10 +39,6 @@ std::wstring CommonAppDataRoot() {
 }
 
 std::wstring PublicRoot() {
-    wchar_t publicDir[MAX_PATH] = {};
-    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_COMMON_DOCUMENTS, nullptr, SHGFP_TYPE_CURRENT, publicDir))) {
-        // Prefer Public profile root when available.
-    }
     wchar_t profile[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"PUBLIC", profile, MAX_PATH) > 0) {
         return profile;
@@ -47,14 +46,45 @@ std::wstring PublicRoot() {
     return L"C:\\Users\\Public";
 }
 
+// Frame Server runs as Local Service (LS). users-modify alone is not enough — LS is
+// not in Users, so Ensure fell back to Local\SpareCamFrame in session 0 while the app
+// wrote ProgramData → Teams saw a live camera that stayed black.
+bool ApplyFrameBusAcl(const std::wstring& path) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    // SYSTEM + Administrators full; LocalService + Users modify. Protected DACL.
+    const wchar_t* sddl =
+        L"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)(A;OICI;0x1301bf;;;BU)";
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) {
+        return false;
+    }
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL dacl = nullptr;
+    if (!GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) || !present || !dacl) {
+        LocalFree(sd);
+        return false;
+    }
+    const DWORD err = SetNamedSecurityInfoW(
+        const_cast<LPWSTR>(path.c_str()),
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr,
+        nullptr,
+        dacl,
+        nullptr);
+    LocalFree(sd);
+    return err == ERROR_SUCCESS;
+}
+
 HRESULT EnsureDirectory(const std::wstring& dir) {
     SECURITY_DESCRIPTOR sd;
     SECURITY_ATTRIBUTES sa;
     FillEveryoneSa(&sd, &sa);
-    if (CreateDirectoryW(dir.c_str(), &sa) || GetLastError() == ERROR_ALREADY_EXISTS) {
-        return S_OK;
+    if (!CreateDirectoryW(dir.c_str(), &sa) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        return HRESULT_FROM_WIN32(GetLastError());
     }
-    return HRESULT_FROM_WIN32(GetLastError());
+    ApplyFrameBusAcl(dir);
+    return S_OK;
 }
 
 HANDLE CreateSharedMutex() {
@@ -74,7 +104,7 @@ bool MapFileBackedBuffer(const std::wstring& filePath) {
         return false;
     }
     if (FAILED(EnsureDirectory(filePath.substr(0, slash)))) {
-        // Directory may already exist with usable ACLs from the installer.
+        return false;
     }
 
     SECURITY_DESCRIPTOR sd;
@@ -91,6 +121,7 @@ bool MapFileBackedBuffer(const std::wstring& filePath) {
     if (file == INVALID_HANDLE_VALUE) {
         return false;
     }
+    ApplyFrameBusAcl(filePath);
 
     LARGE_INTEGER existing{};
     if (!GetFileSizeEx(file, &existing)) {
@@ -98,9 +129,7 @@ bool MapFileBackedBuffer(const std::wstring& filePath) {
         return false;
     }
 
-    // CRITICAL: never call SetEndOfFile on a file that another process already
-    // mapped — that fails with ERROR_USER_MAPPED_FILE and left Frame Server
-    // unable to open the buffer (black virtual-camera frames).
+    // Never SetEndOfFile while another process already mapped the file.
     if (existing.QuadPart < static_cast<LONGLONG>(kFrameBytes)) {
         LARGE_INTEGER size;
         size.QuadPart = static_cast<LONGLONG>(kFrameBytes);
@@ -132,37 +161,8 @@ bool MapFileBackedBuffer(const std::wstring& filePath) {
     g_view = static_cast<FrameHeader*>(view);
     g_mutex = CreateSharedMutex();
     g_usedLocalFallback = false;
+    g_mappedPath = filePath;
     if (g_view->magic != kFrameMagic) {
-        ZeroMemory(g_view, sizeof(FrameHeader));
-    }
-    return true;
-}
-
-bool MapLocalFallback() {
-    SECURITY_DESCRIPTOR sd;
-    SECURITY_ATTRIBUTES sa;
-    FillEveryoneSa(&sd, &sa);
-    HANDLE mapping = CreateFileMappingW(
-        INVALID_HANDLE_VALUE,
-        &sa,
-        PAGE_READWRITE,
-        0,
-        kFrameBytes,
-        L"Local\\SpareCamFrame");
-    if (!mapping) {
-        return false;
-    }
-    const DWORD mapStatus = GetLastError();
-    void* view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, kFrameBytes);
-    if (!view) {
-        CloseHandle(mapping);
-        return false;
-    }
-    g_mapping = mapping;
-    g_view = static_cast<FrameHeader*>(view);
-    g_mutex = CreateSharedMutex();
-    g_usedLocalFallback = true;
-    if (mapStatus != ERROR_ALREADY_EXISTS) {
         ZeroMemory(g_view, sizeof(FrameHeader));
     }
     return true;
@@ -184,15 +184,19 @@ HRESULT FrameBufferEnsure() {
         }
     }
 
-    // Last resort: same-session Local\ mapping (Frame Server will not see this).
-    if (MapLocalFallback()) {
-        return S_OK;
-    }
-    return HRESULT_FROM_WIN32(GetLastError() ? GetLastError() : ERROR_ACCESS_DENIED);
+    // Do NOT fall back to Local\ — Frame Server (session 0) would map a different
+    // empty buffer while the app writes ProgramData, and Teams stays black.
+    g_usedLocalFallback = false;
+    g_mappedPath.clear();
+    return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
 }
 
 bool FrameBufferUsedLocalFallback() {
     return g_usedLocalFallback;
+}
+
+const wchar_t* FrameBufferMappedPath() {
+    return g_mappedPath.empty() ? L"" : g_mappedPath.c_str();
 }
 
 HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, int64_t ptsUs) {
@@ -219,7 +223,6 @@ HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, i
     g_view->frameIndex += 1;
     g_view->flags = kFrameFlagActive;
     g_view->magic = kFrameMagic;
-    // Ensure payload is visible to other processes before releasing the mutex.
     MemoryBarrier();
     FlushViewOfFile(g_view, sizeof(FrameHeader) + static_cast<SIZE_T>(size));
     if (g_mutex) {

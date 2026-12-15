@@ -20,6 +20,7 @@ using StageFn = const wchar_t*(__cdecl*)();
 using WriteFn = int(__cdecl*)(int, int, const uint8_t*, int, int64_t);
 using ReadFn = int(__cdecl*)(uint8_t*, uint32_t, uint32_t*, uint32_t*, uint64_t*);
 using LocalFallbackFn = int(__cdecl*)();
+using PathFn = const wchar_t*(__cdecl*)();
 
 constexpr int kWidth = 64;
 constexpr int kHeight = 48;
@@ -75,6 +76,7 @@ int RunReadVerify(const wchar_t* dllPath) {
     auto createBuffer = reinterpret_cast<CreateFn>(GetProcAddress(module, "SpareCam_CreateFrameBuffer"));
     auto readFrame = reinterpret_cast<ReadFn>(GetProcAddress(module, "SpareCam_ReadFrame"));
     auto localFallback = reinterpret_cast<LocalFallbackFn>(GetProcAddress(module, "SpareCam_FrameBufferIsLocalFallback"));
+    auto bufferPath = reinterpret_cast<PathFn>(GetProcAddress(module, "SpareCam_FrameBufferPath"));
     if (!createBuffer || !readFrame) {
         printf("FAIL read-verify missing exports\n");
         FreeLibrary(module);
@@ -82,9 +84,11 @@ int RunReadVerify(const wchar_t* dllPath) {
     }
 
     const int created = createBuffer();
-    printf("read-verify CreateFrameBuffer -> 0x%08X localFallback=%d\n",
+    const wchar_t* path = bufferPath ? bufferPath() : L"";
+    printf("read-verify CreateFrameBuffer -> 0x%08X localFallback=%d path=%ls\n",
            created,
-           localFallback ? localFallback() : -1);
+           localFallback ? localFallback() : -1,
+           path ? path : L"");
     if (created != 0) {
         Fail("read-verify CreateFrameBuffer", created);
         FreeLibrary(module);
@@ -92,6 +96,11 @@ int RunReadVerify(const wchar_t* dllPath) {
     }
     if (localFallback && localFallback() != 0) {
         printf("FAIL read-verify using Local\\ fallback — Frame Server would not see frames\n");
+        FreeLibrary(module);
+        return 8;
+    }
+    if (!path || !wcsstr(path, L"SpareCam\\frame.dat")) {
+        printf("FAIL read-verify expected ProgramData/Public SpareCam\\frame.dat path\n");
         FreeLibrary(module);
         return 8;
     }
@@ -180,6 +189,7 @@ int wmain(int argc, wchar_t** argv) {
     auto writeFrame = reinterpret_cast<WriteFn>(GetProcAddress(module, "SpareCam_WriteFrame"));
     auto readFrame = reinterpret_cast<ReadFn>(GetProcAddress(module, "SpareCam_ReadFrame"));
     auto localFallback = reinterpret_cast<LocalFallbackFn>(GetProcAddress(module, "SpareCam_FrameBufferIsLocalFallback"));
+    auto bufferPath = reinterpret_cast<PathFn>(GetProcAddress(module, "SpareCam_FrameBufferPath"));
     auto startCamera = reinterpret_cast<StartFn>(GetProcAddress(module, "SpareCam_StartVirtualCamera"));
     auto stopCamera = reinterpret_cast<StopFn>(GetProcAddress(module, "SpareCam_StopVirtualCamera"));
     auto startStage = reinterpret_cast<StageFn>(GetProcAddress(module, "SpareCam_StartStage"));
@@ -200,9 +210,11 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const int created = createBuffer();
-    printf("SpareCam_CreateFrameBuffer -> 0x%08X localFallback=%d\n",
+    const wchar_t* path = bufferPath ? bufferPath() : L"";
+    printf("SpareCam_CreateFrameBuffer -> 0x%08X localFallback=%d path=%ls\n",
            created,
-           localFallback ? localFallback() : -1);
+           localFallback ? localFallback() : -1,
+           path ? path : L"");
     if (created != 0) {
         Fail("SpareCam_CreateFrameBuffer", created);
         FreeLibrary(module);
@@ -215,6 +227,13 @@ int wmain(int argc, wchar_t** argv) {
         CoUninitialize();
         return 8;
     }
+    if (!path || !wcsstr(path, L"SpareCam\\frame.dat")) {
+        printf("FAIL expected shared ProgramData/Public SpareCam\\frame.dat (Frame Server must see it)\n");
+        FreeLibrary(module);
+        CoUninitialize();
+        return 8;
+    }
+    printf("OK shared frame path for Frame Server\n");
 
     const auto nv12 = MakeMarkerFrame();
     const int written = writeFrame(kWidth, kHeight, nv12.data(), static_cast<int>(nv12.size()), 123456789LL);

@@ -7,6 +7,7 @@ using Xunit;
 
 namespace SpareCam.Tests;
 
+[Collection("VideoPreviewSerial")]
 public class VideoPreviewTests
 {
     [Fact]
@@ -21,6 +22,14 @@ public class VideoPreviewTests
         Assert.Equal(320, bitmap!.PixelWidth);
         Assert.Equal(240, bitmap.PixelHeight);
         Assert.True(bitmap.IsFrozen);
+    }
+
+    [Fact]
+    public void TargetSize_caps_virtual_camera_at_720p()
+    {
+        Assert.Equal((1280, 720), Nv12.TargetSize(1920, 1080));
+        Assert.Equal((1280, 720), Nv12.TargetSize(1280, 720));
+        Assert.Equal((640, 480), Nv12.TargetSize(640, 480));
     }
 
     [Fact]

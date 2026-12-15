@@ -9,6 +9,7 @@ EXPORTS
     SpareCam_WriteFrame
     SpareCam_ReadFrame
     SpareCam_FrameBufferIsLocalFallback
+    SpareCam_FrameBufferPath
     SpareCam_Register
     SpareCam_Unregister
     SpareCam_StartVirtualCamera

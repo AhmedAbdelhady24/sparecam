@@ -33,3 +33,6 @@ HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, i
 
 // True when Ensure fell back to Local\ (Frame Server cannot see that buffer).
 bool FrameBufferUsedLocalFallback();
+
+// Absolute path of the mapped frame.dat (empty if not mapped).
+const wchar_t* FrameBufferMappedPath();
