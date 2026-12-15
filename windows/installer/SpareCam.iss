@@ -40,8 +40,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Dirs]
-; Shared NV12 bus between the desktop app and Frame Server (session 0).
-Name: "{commonappdata}\{#MyAppName}"; Permissions: users-modify
+; Shared NV12 bus between the desktop app and Frame Server (Local Service / session 0).
+Name: "{commonappdata}\{#MyAppName}"; Permissions: users-modify system-full
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -52,6 +52,8 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+; Local Service (S-1-5-19) must read/write frame.dat — users-modify alone left Teams black.
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\{#MyAppName}"" /grant *S-1-5-19:(OI)(CI)M /grant *S-1-5-18:(OI)(CI)F /T"; StatusMsg: "Allowing Frame Server to read camera frames..."; Flags: runhidden waituntilterminated
 ; DllRegisterServer writes the media-source CLSID (HKLM when elevated).
 Filename: "{sys}\regsvr32.exe"; Parameters: "/s ""{app}\SpareCam.Source.dll"""; StatusMsg: "Registering the SpareCam virtual camera..."; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch SpareCam"; Flags: nowait postinstall skipifsilent

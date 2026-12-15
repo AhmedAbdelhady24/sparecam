@@ -151,6 +151,10 @@ extern "C" __declspec(dllexport) int SpareCam_FrameBufferIsLocalFallback() {
     return FrameBufferUsedLocalFallback() ? 1 : 0;
 }
 
+extern "C" __declspec(dllexport) const wchar_t* SpareCam_FrameBufferPath() {
+    return FrameBufferMappedPath();
+}
+
 extern "C" __declspec(dllexport) int SpareCam_StartVirtualCamera() {
     if (g_thread) {
         return g_startHr;

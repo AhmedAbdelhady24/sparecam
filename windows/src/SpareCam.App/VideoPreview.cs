@@ -10,6 +10,8 @@ namespace SpareCam;
 /// </summary>
 public static class VideoPreview
 {
+    private static int s_publishBusy;
+
     public static BitmapImage? TryCreateBitmap(byte[] jpeg, out string? error)
     {
         error = null;
@@ -38,7 +40,12 @@ public static class VideoPreview
         long ptsUs,
         Func<int, int, byte[], int, long, int>? writeFrame = null)
     {
-        // Copy in case the session reuses buffers later; publish must not touch the UI thread.
+        // Drop frames while a convert/write is already running — prevents CPU pile-up.
+        if (Interlocked.CompareExchange(ref s_publishBusy, 1, 0) != 0)
+        {
+            return;
+        }
+
         var payload = jpeg;
         writeFrame ??= NativeCamera.SpareCam_WriteFrame;
         ThreadPool.QueueUserWorkItem(_ =>
@@ -52,6 +59,10 @@ public static class VideoPreview
             catch
             {
                 // Preview already updated; camera publish is best-effort.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref s_publishBusy, 0);
             }
         });
     }
