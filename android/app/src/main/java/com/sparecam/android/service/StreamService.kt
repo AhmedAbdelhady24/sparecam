@@ -42,6 +42,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.sparecam.android.R
 import com.sparecam.android.camera.Yuv
+import com.sparecam.android.desk.DeskCalibrationStore
+import com.sparecam.android.desk.withDeskCalibration
 import com.sparecam.android.protocol.ControlState
 import com.sparecam.android.protocol.FrameCodec
 import com.sparecam.android.protocol.StreamMessage
@@ -98,6 +100,7 @@ class StreamService : Service() {
     private var encodeJob: EncodeJob? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val random = SecureRandom()
+    private val deskStore by lazy { DeskCalibrationStore(this) }
 
     private val _state = MutableStateFlow(StreamUiState())
     val state: StateFlow<StreamUiState> = _state
@@ -220,7 +223,16 @@ class StreamService : Service() {
             previous.width != next.width ||
             previous.height != next.height ||
             previous.fps != next.fps
+        val deskChanged = previous.deskPreset != next.deskPreset ||
+            previous.deskX0 != next.deskX0 || previous.deskY0 != next.deskY0 ||
+            previous.deskX1 != next.deskX1 || previous.deskY1 != next.deskY1 ||
+            previous.deskX2 != next.deskX2 || previous.deskY2 != next.deskY2 ||
+            previous.deskX3 != next.deskX3 || previous.deskY3 != next.deskY3 ||
+            previous.deskView != next.deskView
         _state.update { it.copy(control = next.copy()) }
+        if (deskChanged) {
+            deskStore.saveFrom(next)
+        }
         if (changedCapture && running.get()) {
             main.post { bindCamera() }
         } else {
@@ -680,10 +692,14 @@ class StreamService : Service() {
     }
 
     private fun publishIdleIdentity() {
+        val restored = deskStore.load()?.let { calibration ->
+            _state.value.control.withDeskCalibration(calibration)
+        } ?: _state.value.control
         _state.value = _state.value.copy(
             deviceName = deviceName(),
             ip = localIpv4(),
             usbConnected = usbPlugged(),
+            control = restored,
         )
     }
 
