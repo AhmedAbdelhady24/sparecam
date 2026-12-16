@@ -5,11 +5,15 @@ private enum Chrome {
     static let ink = Color(red: 0.05, green: 0.05, blue: 0.05)
     static let panel = Color(red: 0.09, green: 0.09, blue: 0.09)
     static let raised = Color(red: 0.16, green: 0.16, blue: 0.16)
-    static let hairline = Color.white.opacity(0.08)
+    static let field = Color(red: 0.09, green: 0.09, blue: 0.09)
+    static let fieldHover = Color(red: 0.13, green: 0.13, blue: 0.13)
+    static let hairline = Color.white.opacity(0.10)
     static let foam = Color.white
     static let muted = Color(red: 0.55, green: 0.55, blue: 0.55)
     static let soft = Color.white.opacity(0.72)
     static let onAccent = Color(red: 0.04, green: 0.04, blue: 0.04)
+    static let track = Color(red: 0.18, green: 0.18, blue: 0.18)
+    static let switchOff = Color(red: 0.23, green: 0.23, blue: 0.23)
 }
 
 private struct ChromeButtonStyle: ButtonStyle {
@@ -83,6 +87,104 @@ private struct ChromeSegment<T: Hashable>: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Chrome.hairline, lineWidth: 1)
         )
+    }
+}
+
+/// Dark filled menu field with chevron — matches Windows ComboBox chrome.
+private struct ChromeMenu<Selection: Hashable, Content: View>: View {
+    @Binding var selection: Selection
+    @ViewBuilder var content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Picker("", selection: $selection, content: content)
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .tint(Chrome.foam)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(hovering ? Chrome.fieldHover : Chrome.field)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(hovering ? Chrome.foam.opacity(0.28) : Chrome.hairline, lineWidth: 1)
+            )
+            .onHover { hovering = $0 }
+    }
+}
+
+/// Toggle switch in the black / white palette (no system tint).
+private struct ChromeToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+    @State private var hovering = false
+    @State private var pressed = false
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Chrome.foam)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule()
+                        .fill(isOn ? Chrome.foam : Chrome.switchOff)
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(isOn ? Chrome.foam : Chrome.hairline, lineWidth: 1)
+                        )
+                    Circle()
+                        .fill(isOn ? Chrome.onAccent : Chrome.foam)
+                        .padding(3)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                }
+                .frame(width: 44, height: 26)
+                .opacity(pressed ? 0.78 : hovering ? 0.92 : 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in pressed = true }
+                .onEnded { _ in pressed = false }
+        )
+        .padding(.top, 4)
+    }
+}
+
+/// Slider with a right-aligned value readout.
+private struct ChromeSlider: View {
+    let title: String
+    let valueText: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Chrome.muted)
+                Spacer()
+                Text(valueText)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Chrome.foam)
+                    .monospacedDigit()
+            }
+            Slider(value: $value, in: range, step: step)
+                .tint(Chrome.foam)
+                .controlSize(.regular)
+        }
+        .padding(.top, 4)
     }
 }
 
@@ -243,16 +345,20 @@ struct ContentView: View {
                     Text("Same network, plus the 6-digit code on the phone.")
                         .font(.system(size: 12))
                         .foregroundStyle(Chrome.muted)
-                    Picker("Phone", selection: $address) {
-                        Text("Type an address").tag("")
-                        ForEach(session.phones) { phone in
-                            Text(phone.label).tag(phone.address)
+                    labeled("Phone") {
+                        ChromeMenu(selection: $address) {
+                            Text("Type an address").tag("")
+                            ForEach(session.phones) { phone in
+                                Text(phone.label).tag(phone.address)
+                            }
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    chromeField("Address", text: $address)
-                    chromeField("Wi-Fi code", text: $pairing, mono: true)
+                    labeled("Address") {
+                        chromeField("Address", text: $address)
+                    }
+                    labeled("Wi-Fi code") {
+                        chromeField("Wi-Fi code", text: $pairing, mono: true)
+                    }
                 }
                 Text(session.latency)
                     .font(.system(size: 11, design: .monospaced))
@@ -285,49 +391,47 @@ struct ContentView: View {
             Text("Camera")
                 .font(.system(size: 15, weight: .semibold))
             labeled("Preset") {
-                Picker("", selection: presetBinding) {
+                ChromeMenu(selection: presetBinding) {
                     Text("latency").tag("latency")
                     Text("balanced").tag("balanced")
                     Text("quality").tag("quality")
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
             labeled("Lens") {
-                Picker("", selection: facingBinding) {
+                ChromeMenu(selection: facingBinding) {
                     Text("back").tag("back")
                     Text("front").tag("front")
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
-            Toggle("Light", isOn: $control.torch)
-            Toggle("Mirror", isOn: $control.mirror)
+            ChromeToggle(title: "Light", isOn: $control.torch)
+            ChromeToggle(title: "Mirror", isOn: $control.mirror)
             labeled("Rotation") {
-                Picker("", selection: $control.rotation) {
+                ChromeMenu(selection: $control.rotation) {
                     Text("0°").tag(0)
                     Text("90°").tag(90)
                     Text("180°").tag(180)
                     Text("270°").tag(270)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
-            Toggle("Microphone", isOn: $control.mic)
-            Text("Zoom \(control.zoom, specifier: "%.1f")")
-                .font(.system(size: 12))
-                .foregroundStyle(Chrome.muted)
-            Slider(value: $control.zoom, in: 1 ... 8, step: 0.1)
-            Text("Exposure \(control.ev, specifier: "%.1f")")
-                .font(.system(size: 12))
-                .foregroundStyle(Chrome.muted)
-            Slider(value: $control.ev, in: -2 ... 2, step: 0.1)
+            ChromeToggle(title: "Microphone", isOn: $control.mic)
+            ChromeSlider(
+                title: "Zoom",
+                valueText: String(format: "%.1f", control.zoom),
+                value: $control.zoom,
+                range: 1 ... 8,
+                step: 0.1
+            )
+            ChromeSlider(
+                title: "Exposure",
+                valueText: String(format: "%.1f", control.ev),
+                value: $control.ev,
+                range: -2 ... 2,
+                step: 0.1
+            )
             labeled("White balance") {
-                Picker("", selection: $control.whiteBalance) {
+                ChromeMenu(selection: $control.whiteBalance) {
                     ForEach(["auto", "daylight", "cloudy", "tungsten", "fluorescent"], id: \.self, content: Text.init)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
         }
     }
@@ -337,37 +441,34 @@ struct ContentView: View {
             Text("Stream")
                 .font(.system(size: 15, weight: .semibold))
             labeled("Resolution") {
-                Picker("", selection: resolutionTag) {
+                ChromeMenu(selection: resolutionTag) {
                     Text("480p").tag("480p")
                     Text("720p").tag("720p")
                     Text("1080p").tag("1080p")
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
             labeled("Frames per second") {
-                Picker("", selection: fpsTag) {
+                ChromeMenu(selection: fpsTag) {
                     Text("15").tag(15)
                     Text("24").tag(24)
                     Text("30").tag(30)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
-            Text("JPEG quality \(control.jpegQuality)")
-                .font(.system(size: 12))
-                .foregroundStyle(Chrome.muted)
-            Slider(value: qualityBinding, in: 30 ... 90, step: 1)
+            ChromeSlider(
+                title: "JPEG quality",
+                valueText: "\(control.jpegQuality)",
+                value: qualityBinding,
+                range: 30 ... 90,
+                step: 1
+            )
             labeled("Buffer") {
-                Picker("", selection: $control.buffer) {
+                ChromeMenu(selection: $control.buffer) {
                     Text("latest").tag("latest")
                     Text("smooth").tag("smooth")
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
             }
-            Toggle("Play the phone mic on this Mac", isOn: $monitor)
-            Toggle("Send the mic to BlackHole", isOn: $cable)
+            ChromeToggle(title: "Play the phone mic on this Mac", isOn: $monitor)
+            ChromeToggle(title: "Send the mic to BlackHole", isOn: $cable)
             Text(cableHint)
                 .font(.system(size: 12))
                 .foregroundStyle(Chrome.muted)
@@ -446,19 +547,7 @@ struct ContentView: View {
     }
 
     private func chromeField(_ title: String, text: Binding<String>, mono: Bool = false) -> some View {
-        TextField(title, text: text)
-            .textFieldStyle(.plain)
-            .font(mono ? .system(size: 18, weight: .medium, design: .monospaced) : .system(size: 13))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Chrome.ink.opacity(0.65))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Chrome.hairline, lineWidth: 1)
-            )
+        ChromeTextField(title: title, text: text, mono: mono)
     }
 
     private func connect() {
@@ -494,5 +583,34 @@ struct ContentView: View {
 
     private func nsImage(_ data: Data) -> NSImage? {
         data.isEmpty ? nil : NSImage(data: data)
+    }
+}
+
+private struct ChromeTextField: View {
+    let title: String
+    @Binding var text: String
+    var mono: Bool = false
+    @FocusState private var focused: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        TextField(title, text: $text)
+            .textFieldStyle(.plain)
+            .font(mono ? .system(size: 18, weight: .medium, design: .monospaced) : .system(size: 13))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .focused($focused)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(focused || hovering ? Chrome.fieldHover : Chrome.field)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        focused ? Chrome.foam.opacity(0.55) : hovering ? Chrome.foam.opacity(0.28) : Chrome.hairline,
+                        lineWidth: 1
+                    )
+            )
+            .onHover { hovering = $0 }
     }
 }
