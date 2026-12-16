@@ -32,6 +32,10 @@ using ElevatedFn = int(__cdecl*)();
 constexpr int kWidth = 1280;
 constexpr int kHeight = 720;
 constexpr int kNv12Bytes = kWidth * kHeight * 3 / 2;
+// Non-16:9 portrait publish size — MediaSource must Fit (pillarbox) into 1280×720.
+constexpr int kPortraitW = 720;
+constexpr int kPortraitH = 1280;
+constexpr int kPortraitBytes = kPortraitW * kPortraitH * 3 / 2;
 constexpr uint8_t kBrightY = 0xC8;
 
 void Fail(const char* stage, HRESULT hr) {
@@ -49,6 +53,12 @@ std::vector<uint8_t> MakeBrightFrame() {
     return nv12;
 }
 
+std::vector<uint8_t> MakePortraitBrightFrame() {
+    std::vector<uint8_t> nv12(static_cast<size_t>(kPortraitBytes), 128);
+    memset(nv12.data(), kBrightY, static_cast<size_t>(kPortraitW * kPortraitH));
+    return nv12;
+}
+
 double MeanLuma(const uint8_t* nv12, uint32_t width, uint32_t height, uint32_t bytes) {
     const uint32_t yBytes = width * height;
     if (yBytes == 0 || bytes < yBytes) {
@@ -59,6 +69,22 @@ double MeanLuma(const uint8_t* nv12, uint32_t width, uint32_t height, uint32_t b
         sum += nv12[i];
     }
     return static_cast<double>(sum) / static_cast<double>(yBytes);
+}
+
+double MeanLumaCols(const uint8_t* nv12, uint32_t width, uint32_t height, uint32_t x0, uint32_t cols) {
+    if (width == 0 || height == 0 || cols == 0 || x0 >= width) {
+        return 0;
+    }
+    uint64_t sum = 0;
+    uint64_t n = 0;
+    const uint32_t x1 = x0 + cols > width ? width : x0 + cols;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = x0; x < x1; ++x) {
+            sum += nv12[static_cast<size_t>(y) * width + x];
+            ++n;
+        }
+    }
+    return n == 0 ? 0.0 : static_cast<double>(sum) / static_cast<double>(n);
 }
 
 bool HasArg(int argc, wchar_t** argv, const wchar_t* flag) {
@@ -195,6 +221,9 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
     }
 
     double bestMean = 0;
+    double bestLeft = 255;
+    double bestRight = 255;
+    double bestCentre = 0;
     int got = 0;
     for (int attempt = 0; attempt < 150; ++attempt) {
         DWORD streamIndex = 0;
@@ -226,14 +255,24 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
                     cur->Release();
                 }
                 const double mean = MeanLuma(data, width, height, curLen);
-                printf("sample#%d meanY=%.1f size=%ux%u bytes=%lu\n",
-                       got,
-                       mean,
-                       width,
-                       height,
-                       static_cast<unsigned long>(curLen));
+                const double left = MeanLumaCols(data, width, height, 0, 40);
+                const double right = MeanLumaCols(data, width, height, width > 40 ? width - 40 : 0, 40);
+                const double centre = MeanLumaCols(data, width, height, width / 2 - 20, 40);
+                printf(
+                    "sample#%d meanY=%.1f leftY=%.1f centreY=%.1f rightY=%.1f size=%ux%u bytes=%lu\n",
+                    got,
+                    mean,
+                    left,
+                    centre,
+                    right,
+                    width,
+                    height,
+                    static_cast<unsigned long>(curLen));
                 if (mean > bestMean) {
                     bestMean = mean;
+                    bestLeft = left;
+                    bestRight = right;
+                    bestCentre = centre;
                 }
                 ++got;
                 buffer->Unlock();
@@ -255,6 +294,17 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
     if (bestMean < 40.0) {
         return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
     }
+    // Portrait publish Fit into 16:9 must pillarbox: dark sides, bright centre.
+    printf(
+        "aspectFitEvidence leftY=%.1f centreY=%.1f rightY=%.1f\n",
+        bestLeft,
+        bestCentre,
+        bestRight);
+    if (!(bestLeft < 40.0 && bestRight < 40.0 && bestCentre > 80.0)) {
+        printf("FAIL aspect Fit pillarbox not detected (portrait→16:9 should keep side bars)\n");
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    }
+    printf("OK aspect Fit pillarbox through Frame Server\n");
     return S_OK;
 }
 
@@ -474,11 +524,17 @@ int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* 
         CloseHandle(ready);
     }
 
-    const auto bright = MakeBrightFrame();
+    // Publish non-16:9 portrait frames so Frame Server Fit (pillarbox) is exercised.
+    const auto portrait = MakePortraitBrightFrame();
     int i = 0;
     int writesOk = 0;
     while (GetFileAttributesW(stopPath) == INVALID_FILE_ATTRIBUTES) {
-        const int wr = writeFrame(kWidth, kHeight, bright.data(), static_cast<int>(bright.size()), 3000 + i);
+        const int wr = writeFrame(
+            kPortraitW,
+            kPortraitH,
+            portrait.data(),
+            static_cast<int>(portrait.size()),
+            3000 + i);
         if (wr == 0) {
             ++writesOk;
         }
@@ -488,7 +544,7 @@ int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* 
             break; // ~30s safety
         }
     }
-    printf("publish writesOk=%d attempts=%d\n", writesOk, i);
+    printf("publish portrait=%dx%d writesOk=%d attempts=%d\n", kPortraitW, kPortraitH, writesOk, i);
 
     stopCamera();
     FreeLibrary(module);

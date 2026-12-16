@@ -130,6 +130,9 @@
                         <Slider x:Name="Quality" Minimum="30" Maximum="90" Value="60" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="Control_Changed" />
                         <TextBlock Text="Buffer" Margin="0,4,0,4" />
                         <ComboBox x:Name="BufferMode" SelectionChanged="Control_Changed" />
+                        <TextBlock Text="Virtual camera frame" Margin="0,10,0,4" />
+                        <ComboBox x:Name="AspectModeBox" SelectionChanged="AspectMode_Changed" />
+                        <TextBlock Text="Fit keeps the phone’s aspect ratio with black bars. Fill (crop) zooms to cover 16:9." TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0" />
                         <CheckBox x:Name="Monitor" Content="Play the phone mic on this computer" Margin="0,12,0,0" Foreground="{StaticResource Foam}" IsChecked="True" Checked="AudioRoute_Changed" Unchecked="AudioRoute_Changed" />
                         <CheckBox x:Name="Cable" Content="Send the mic to a virtual cable" Margin="0,6,0,0" Foreground="{StaticResource Foam}" Checked="AudioRoute_Changed" Unchecked="AudioRoute_Changed" />
                         <TextBlock x:Name="CableHint" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0" />
