@@ -73,7 +73,8 @@
                                 SnapsToDevicePixels="True">
                             <ScrollViewer x:Name="PART_ContentHost"
                                           Margin="{TemplateBinding Padding}"
-                                          VerticalAlignment="Center" />
+                                          VerticalAlignment="Center"
+                                          TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -83,6 +84,10 @@
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Chrome" Property="Background" Value="{StaticResource FieldPressed}" />
                                 <Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource StrokeFocus}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource Soft}" />
+                                <Setter TargetName="Chrome" Property="Opacity" Value="0.55" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -102,7 +107,8 @@
                                 CornerRadius="8"
                                 Padding="{TemplateBinding Padding}"
                                 Margin="4,2">
-                            <ContentPresenter />
+                            <!-- ponytail: TextElement.Foreground is the actual fix; string items ignore Style Foreground otherwise. -->
+                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
@@ -110,6 +116,10 @@
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="ItemChrome" Property="Background" Value="{StaticResource GhostFill}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource Soft}" />
+                                <Setter TargetName="ItemChrome" Property="Opacity" Value="0.55" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -132,6 +142,7 @@
                         <Grid>
                             <ToggleButton x:Name="ToggleButton"
                                           Focusable="False"
+                                          Foreground="{TemplateBinding Foreground}"
                                           IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
                                           ClickMode="Press">
                                 <ToggleButton.Template>
@@ -146,13 +157,16 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="36" />
                                                 </Grid.ColumnDefinitions>
-                                                <ContentPresenter Grid.Column="0"
+                                                <!-- SelectionBoxItem is often a string; without TextElement.Foreground WPF paints it black. -->
+                                                <ContentPresenter x:Name="SelectionBox"
+                                                                  Grid.Column="0"
                                                                   Margin="12,10,4,10"
                                                                   VerticalAlignment="Center"
                                                                   HorizontalAlignment="Left"
                                                                   Content="{Binding SelectionBoxItem, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                                   ContentTemplate="{Binding SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                                   ContentStringFormat="{Binding SelectionBoxItemStringFormat, RelativeSource={RelativeSource AncestorType=ComboBox}}"
+                                                                  TextElement.Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                                   IsHitTestVisible="False" />
                                                 <Path Grid.Column="1"
                                                       Data="M 0 0 L 5 5 L 10 0"
@@ -178,6 +192,10 @@
                                             <Trigger Property="IsPressed" Value="True">
                                                 <Setter TargetName="Chrome" Property="Background" Value="{StaticResource FieldPressed}" />
                                             </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="Chrome" Property="Opacity" Value="0.55" />
+                                                <Setter TargetName="SelectionBox" Property="TextElement.Foreground" Value="{StaticResource Soft}" />
+                                            </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </ToggleButton.Template>
@@ -194,7 +212,8 @@
                                         BorderThickness="1"
                                         CornerRadius="12"
                                         MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                                        MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                                        MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                        TextElement.Foreground="{StaticResource Foam}">
                                     <ScrollViewer Margin="0,4" CanContentScroll="True">
                                         <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                                     </ScrollViewer>
@@ -204,6 +223,9 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                 <Setter Property="BorderBrush" Value="{StaticResource StrokeFocus}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource Soft}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -227,7 +249,8 @@
                             <ContentPresenter Grid.Column="0"
                                               VerticalAlignment="Center"
                                               RecognizesAccessKey="True"
-                                              Margin="0,0,12,0" />
+                                              Margin="0,0,12,0"
+                                              TextElement.Foreground="{TemplateBinding Foreground}" />
                             <Border x:Name="Track"
                                     Grid.Column="1"
                                     Width="44"
@@ -356,6 +379,7 @@
             </Setter>
         </Style>
         <Style TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{StaticResource Foam}" />
             <Setter Property="Padding" Value="10,8" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -365,7 +389,7 @@
                                 CornerRadius="8"
                                 Padding="{TemplateBinding Padding}"
                                 Margin="2">
-                            <ContentPresenter />
+                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -373,6 +397,10 @@
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="ItemChrome" Property="Background" Value="{StaticResource RaisedFill}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="{StaticResource Soft}" />
+                                <Setter TargetName="ItemChrome" Property="Opacity" Value="0.55" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
