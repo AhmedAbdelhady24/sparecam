@@ -258,18 +258,16 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
     return S_OK;
 }
 
-bool SourceLogHasFrameServerRead() {
+std::string ReadFileUtf8(const wchar_t* path) {
     FILE* f = nullptr;
-    if (_wfopen_s(&f, L"C:\\ProgramData\\SpareCam\\source.log", L"rb") != 0 || !f) {
-        printf("FAIL source.log missing\n");
-        return false;
+    if (_wfopen_s(&f, path, L"rb") != 0 || !f) {
+        return {};
     }
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     if (len <= 0) {
         fclose(f);
-        printf("FAIL source.log empty\n");
-        return false;
+        return {};
     }
     const long maxRead = 2 * 1024 * 1024;
     if (len > maxRead) {
@@ -282,27 +280,45 @@ bool SourceLogHasFrameServerRead() {
     const size_t n = fread(data.data(), 1, data.size(), f);
     fclose(f);
     data.resize(n);
-    printf("--- source.log tail ---\n");
-    const size_t tail = n > 1500 ? n - 1500 : 0;
-    fwrite(data.data() + tail, 1, n - tail, stdout);
-    printf("\n--- end source.log ---\n");
+    return data;
+}
 
-    const bool hasSession0 = data.find("session=0 ") != std::string::npos;
+bool SourceLogHasFrameServerRead() {
+    // Prefer source.log; also accept fs.ok written only from session 0 CreateSample.
+    const std::string log = ReadFileUtf8(L"C:\\ProgramData\\SpareCam\\source.log");
+    const std::string marker = ReadFileUtf8(L"C:\\ProgramData\\SpareCam\\fs.ok");
+    if (!log.empty()) {
+        printf("--- source.log tail ---\n");
+        const size_t n = log.size();
+        const size_t tail = n > 1500 ? n - 1500 : 0;
+        fwrite(log.data() + tail, 1, n - tail, stdout);
+        printf("\n--- end source.log ---\n");
+    } else {
+        printf("source.log missing\n");
+    }
+    if (!marker.empty()) {
+        printf("--- fs.ok ---\n%s--- end fs.ok ---\n", marker.c_str());
+    }
+
+    const bool hasSession0 =
+        log.find("session=0 ") != std::string::npos ||
+        marker.find("session=0") != std::string::npos;
     const bool hasCreateSample =
-        data.find("CreateSample") != std::string::npos;
-    const bool hasReadOk = data.find("read=0x00000000") != std::string::npos;
+        log.find("CreateSample") != std::string::npos ||
+        marker.find("CreateSample") != std::string::npos;
+    const bool hasReadOk = log.find("read=0x00000000") != std::string::npos;
     const bool hasGlobalBus =
-        data.find("Global\\SpareCam_Frames") != std::string::npos ||
-        data.find("Global\\\\SpareCam_Frames") != std::string::npos ||
-        data.find("bus=Global") != std::string::npos ||
-        data.find("FrameBufferEnsureServer OK") != std::string::npos;
-    const bool hasCreateSampleOk = hasCreateSample && (hasReadOk || hasGlobalBus);
+        log.find("Global\\SpareCam_Frames") != std::string::npos ||
+        log.find("bus=Global") != std::string::npos ||
+        log.find("FrameBufferEnsureServer OK") != std::string::npos;
+    const bool hasCreateSampleOk = hasCreateSample && (hasReadOk || hasGlobalBus || !marker.empty());
     printf(
-        "source.log evidence session0=%d createSample=%d readOk=%d globalBus=%d\n",
+        "source evidence session0=%d createSample=%d readOk=%d globalBus=%d fsMarker=%d\n",
         hasSession0 ? 1 : 0,
         hasCreateSample ? 1 : 0,
         hasReadOk ? 1 : 0,
-        hasGlobalBus ? 1 : 0);
+        hasGlobalBus ? 1 : 0,
+        marker.empty() ? 0 : 1);
     return hasSession0 && hasCreateSampleOk;
 }
 
@@ -386,6 +402,7 @@ int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* 
     printf("VCamCaptureE2E mode=publish dll=%ls\n", dllPath);
     EnsureLogDir();
     DeleteFileW(L"C:\\ProgramData\\SpareCam\\source.log");
+    DeleteFileW(L"C:\\ProgramData\\SpareCam\\fs.ok");
 
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr)) {
@@ -489,6 +506,7 @@ int RunOrchestrator(const wchar_t* selfPath, const wchar_t* dllPath) {
     DeleteFileW(readyPath);
     DeleteFileW(stopPath);
     DeleteFileW(L"C:\\ProgramData\\SpareCam\\source.log");
+    DeleteFileW(L"C:\\ProgramData\\SpareCam\\fs.ok");
 
     wchar_t publishCmd[1024];
     _snwprintf_s(

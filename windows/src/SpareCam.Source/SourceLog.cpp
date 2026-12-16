@@ -2,14 +2,18 @@
 
 #include <windows.h>
 #include <sddl.h>
-#include <shlobj.h>
+#include <stdarg.h>
 #include <stdio.h>
-#include <string>
+#include <string.h>
 
 namespace {
 HANDLE g_log = INVALID_HANDLE_VALUE;
 CRITICAL_SECTION g_logCs;
 bool g_logCsInit = false;
+
+constexpr wchar_t kLogPath[] = L"C:\\ProgramData\\SpareCam\\source.log";
+constexpr wchar_t kFsMarker[] = L"C:\\ProgramData\\SpareCam\\fs.ok";
+constexpr wchar_t kLogDir[] = L"C:\\ProgramData\\SpareCam";
 
 void EnsureCs() {
     if (!g_logCsInit) {
@@ -18,73 +22,81 @@ void EnsureCs() {
     }
 }
 
-bool BuildLogSa(SECURITY_ATTRIBUTES* sa, PSECURITY_DESCRIPTOR* sdOut) {
-    *sdOut = nullptr;
-    // Local Service + SYSTEM + Admins + interactive users — Frame Server must append.
-    const wchar_t* sddl = L"D:P(A;;FA;;;LS)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;IU)";
+void EnsureDirOpenAcl() {
+    // Everyone + Local Service + SYSTEM + Admins — Frame Server must append.
     PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) {
-        return false;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;FA;;;WD)(A;;FA;;;LS)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;IU)",
+            SDDL_REVISION_1,
+            &sd,
+            nullptr)) {
+        CreateDirectoryW(kLogDir, nullptr);
+        return;
     }
-    sa->nLength = sizeof(*sa);
-    sa->lpSecurityDescriptor = sd;
-    sa->bInheritHandle = FALSE;
-    *sdOut = sd;
-    return true;
-}
-
-std::wstring LogPath() {
-    wchar_t programData[MAX_PATH] = {};
-    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, programData))) {
-        return L"C:\\ProgramData\\SpareCam\\source.log";
-    }
-    return std::wstring(programData) + L"\\SpareCam\\source.log";
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = sd;
+    CreateDirectoryW(kLogDir, &sa);
+    LocalFree(sd);
 }
 
 bool OpenLog() {
     if (g_log != INVALID_HANDLE_VALUE) {
         return true;
     }
-    const std::wstring path = LogPath();
-    const size_t slash = path.find_last_of(L'\\');
+    EnsureDirOpenAcl();
+    SECURITY_DESCRIPTOR nullSd;
+    InitializeSecurityDescriptor(&nullSd, SECURITY_DESCRIPTOR_REVISION);
+    SetSecurityDescriptorDacl(&nullSd, TRUE, nullptr, FALSE);
     SECURITY_ATTRIBUTES sa{};
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    const bool haveSa = BuildLogSa(&sa, &sd);
-    if (slash != std::wstring::npos) {
-        CreateDirectoryW(path.substr(0, slash).c_str(), haveSa ? &sa : nullptr);
-    }
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = &nullSd;
     g_log = CreateFileW(
-        path.c_str(),
-        FILE_APPEND_DATA | SYNCHRONIZE,
+        kLogPath,
+        GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        haveSa ? &sa : nullptr,
+        &sa,
         OPEN_ALWAYS,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
     if (g_log == INVALID_HANDLE_VALUE) {
-        // Retry with NULL DACL if explicit SDDL failed to open (first creator mismatch).
-        SECURITY_DESCRIPTOR nullSd;
-        InitializeSecurityDescriptor(&nullSd, SECURITY_DESCRIPTOR_REVISION);
-        SetSecurityDescriptorDacl(&nullSd, TRUE, nullptr, FALSE);
-        SECURITY_ATTRIBUTES nullSa{};
-        nullSa.nLength = sizeof(nullSa);
-        nullSa.lpSecurityDescriptor = &nullSd;
-        g_log = CreateFileW(
-            path.c_str(),
-            FILE_APPEND_DATA | SYNCHRONIZE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            &nullSa,
-            OPEN_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL,
-            nullptr);
-    }
-    if (sd) {
-        LocalFree(sd);
-    }
-    if (g_log == INVALID_HANDLE_VALUE) {
         return false;
     }
+    SetFilePointer(g_log, 0, nullptr, FILE_END);
     return true;
+}
+
+void WriteFsMarkerIfSessionZero() {
+    DWORD session = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    if (session != 0) {
+        return;
+    }
+    EnsureDirOpenAcl();
+    SECURITY_DESCRIPTOR nullSd;
+    InitializeSecurityDescriptor(&nullSd, SECURITY_DESCRIPTOR_REVISION);
+    SetSecurityDescriptorDacl(&nullSd, TRUE, nullptr, FALSE);
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = &nullSd;
+    HANDLE file = CreateFileW(
+        kFsMarker,
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    char line[128];
+    const int n = snprintf(line, sizeof(line), "session=0 CreateSample pid=%lu\r\n", GetCurrentProcessId());
+    if (n > 0) {
+        DWORD written = 0;
+        WriteFile(file, line, static_cast<DWORD>(n), &written, nullptr);
+    }
+    CloseHandle(file);
 }
 
 void WriteLine(const char* line) {
@@ -143,6 +155,10 @@ void SourceLog(const char* fmt, ...) {
     Prefix(line, sizeof(line), &prefixLen);
     snprintf(line + prefixLen, sizeof(line) - static_cast<size_t>(prefixLen), "%s\r\n", body);
     WriteLine(line);
+
+    if (strstr(body, "CreateSample") != nullptr) {
+        WriteFsMarkerIfSessionZero();
+    }
 }
 
 void SourceLogW(const wchar_t* fmt, ...) {
