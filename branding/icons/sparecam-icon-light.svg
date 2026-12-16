@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="SpareCam light">
+  <!-- Inverted light mark for monochrome / light surfaces. -->
+  <defs>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="1024" height="1024" rx="224" ry="224"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <rect width="1024" height="1024" fill="#FFFFFF"/>
+    <rect x="8" y="8" width="1008" height="1008" rx="216" ry="216" fill="none" stroke="#E0E0E0" stroke-width="4"/>
+
+    <ellipse cx="512" cy="820" rx="210" ry="36" fill="#E8E8E8"/>
+
+    <path fill="#0A0A0A"
+          d="M392 780 L512 430 L632 780 L582 780 L512 560 L442 780 Z"/>
+    <path fill="#FFFFFF"
+          d="M478 700 L512 600 L546 700 Z"/>
+
+    <g transform="translate(512 500) rotate(-8) translate(-512 -500)">
+      <rect x="390" y="260" width="244" height="420" rx="42" fill="#0A0A0A"/>
+      <rect x="472" y="292" width="80" height="18" rx="9" fill="#FFFFFF"/>
+      <circle cx="512" cy="430" r="78" fill="#FFFFFF"/>
+      <circle cx="512" cy="430" r="48" fill="#0A0A0A"/>
+      <circle cx="538" cy="408" r="14" fill="#FFFFFF"/>
+    </g>
+
+    <g fill="none" stroke="#0A0A0A" stroke-width="22" stroke-linecap="round">
+      <path d="M640 300 A90 90 0 0 1 710 390"/>
+      <path d="M668 262 A140 140 0 0 1 768 410"/>
+    </g>
+  </g>
+</svg>
