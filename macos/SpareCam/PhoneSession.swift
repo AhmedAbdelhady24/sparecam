@@ -17,6 +17,7 @@ final class PhoneSession: ObservableObject {
     @Published var status = "Disconnected"
     @Published var phones: [DiscoveredPhone] = []
     @Published var paired = false
+    @Published var wantsLink = false
     @Published var preview = Data()
     @Published var latency = "Delay —"
     @Published var remoteControl: ControlState?
@@ -30,6 +31,14 @@ final class PhoneSession: ObservableObject {
     private var overUsb = false
     private var generation = 0
     private var lastPreview = Date.distantPast
+    private var lastHost = ""
+    private var lastPairing = ""
+    private var reconnectAttempt = 0
+    private var reconnectWork: DispatchWorkItem?
+    /// Synchronous flag; `@Published wantsLink` is mirrored on the main queue for UI.
+    private var wantLink = false
+
+    var reconnecting: Bool { wantsLink && !paired }
 
     func startDiscovery() {
         udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
@@ -55,47 +64,46 @@ final class PhoneSession: ObservableObject {
         listener?.setEventHandler { [weak self] in self?.readBeacon(fd) }
         listener?.resume()
         DispatchQueue.main.async {
-            if !self.paired { self.status = "Disconnected" }
+            if !self.wantLink { self.status = "Disconnected" }
         }
     }
 
     func connect(host: String, pairing: String, overUsb: Bool) {
-        stopLink()
+        cancelReconnectTimer()
+        closeSocket()
+        wantLink = true
         self.overUsb = overUsb
+        lastHost = host.trimmingCharacters(in: .whitespaces)
+        lastPairing = pairing.trimmingCharacters(in: .whitespaces)
         generation += 1
         let token = generation
         DispatchQueue.main.async {
+            self.wantsLink = true
             self.paired = false
             self.status = overUsb ? "Connecting · USB" : "Connecting · Wi-Fi"
         }
-        let port = NWEndpoint.Port(rawValue: 4747)!
-        let endpointHost = NWEndpoint.Host(host.trimmingCharacters(in: .whitespaces))
-        let connection = NWConnection(host: endpointHost, port: port, using: .tcp)
-        self.connection = connection
-        connection.stateUpdateHandler = { [weak self] state in
-            guard let self, token == self.generation else { return }
-            switch state {
-            case .ready:
-                self.send(FrameCodec.encodeHelloDesktop(name: "SpareCam", pairing: pairing.trimmingCharacters(in: .whitespaces)))
-                self.receive(token)
-                DispatchQueue.main.async {
-                    self.status = overUsb ? "Connecting · USB" : "Connecting · Wi-Fi"
-                }
-            case .failed(let error):
-                DispatchQueue.main.async { self.status = error.localizedDescription }
-            default:
-                break
-            }
-        }
-        connection.start(queue: queue)
+        openTcp(token: token)
     }
 
     func connectUsb() {
+        cancelReconnectTimer()
+        closeSocket()
+        wantLink = true
+        overUsb = true
+        lastHost = "127.0.0.1"
+        lastPairing = ""
+        DispatchQueue.main.async {
+            self.wantsLink = true
+            self.paired = false
+            self.status = "Forwarding USB port 4747…"
+        }
         DispatchQueue.global().async { [weak self] in
             guard let self else { return }
+            guard self.wantLink else { return }
             guard let adb = Self.adbExecutable() else {
                 DispatchQueue.main.async {
                     self.status = "SpareCam cannot find adb. Install Android platform-tools. It is usually in ~/Library/Android/sdk/platform-tools."
+                    self.scheduleReconnect()
                 }
                 return
             }
@@ -104,20 +112,29 @@ final class PhoneSession: ObservableObject {
                 let message = listed.contains("unauthorized")
                     ? "The phone has not allowed USB debugging yet. Tap Allow on the phone."
                     : "No phone is visible to adb. Turn on USB debugging and accept the prompt."
-                DispatchQueue.main.async { self.status = message }
+                DispatchQueue.main.async {
+                    self.status = message
+                    self.scheduleReconnect()
+                }
                 return
             }
             _ = Self.runAdb(adb, ["forward", "--remove-all"])
             let forwarded = Self.runAdb(adb, ["-s", serial, "forward", "tcp:4747", "tcp:4747"])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard forwarded == "4747" || forwarded.isEmpty else {
-                DispatchQueue.main.async { self.status = "USB forward failed: \(forwarded)" }
+                DispatchQueue.main.async {
+                    self.status = "USB forward failed: \(forwarded)"
+                    self.scheduleReconnect()
+                }
                 return
             }
+            guard self.wantLink else { return }
+            self.generation += 1
+            let token = self.generation
             DispatchQueue.main.async {
                 self.status = "Connecting · USB"
-                self.connect(host: "127.0.0.1", pairing: "", overUsb: true)
             }
+            self.openTcp(token: token)
         }
     }
 
@@ -127,20 +144,77 @@ final class PhoneSession: ObservableObject {
     }
 
     func disconnect() {
-        stopLink()
+        wantLink = false
+        reconnectAttempt = 0
+        cancelReconnectTimer()
+        closeSocket()
         DispatchQueue.main.async {
+            self.wantsLink = false
             self.paired = false
             self.status = "Disconnected"
         }
     }
 
-    private func stopLink() {
+    private func openTcp(token: Int) {
+        let port = NWEndpoint.Port(rawValue: 4747)!
+        let endpointHost = NWEndpoint.Host(lastHost)
+        let connection = NWConnection(host: endpointHost, port: port, using: .tcp)
+        self.connection = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self, token == self.generation else { return }
+            switch state {
+            case .ready:
+                self.send(FrameCodec.encodeHelloDesktop(name: "SpareCam", pairing: self.lastPairing))
+                self.receive(token)
+                DispatchQueue.main.async {
+                    self.status = self.overUsb ? "Connecting · USB" : "Connecting · Wi-Fi"
+                }
+            case .failed(let error):
+                DispatchQueue.main.async {
+                    self.paired = false
+                    self.status = error.localizedDescription
+                    if self.wantLink { self.scheduleReconnect() }
+                }
+            case .cancelled:
+                break
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+    }
+
+    private func closeSocket() {
         generation += 1
         pairedFlag = false
-        overUsb = false
         connection?.cancel()
         connection = nil
         buffer.removeAll()
+    }
+
+    private func scheduleReconnect() {
+        guard wantLink else { return }
+        cancelReconnectTimer()
+        reconnectAttempt = max(1, reconnectAttempt + 1)
+        let attempt = reconnectAttempt
+        let text = ReconnectPolicy.statusText(attempt)
+        let delay = Double(ReconnectPolicy.delayMs(attempt)) / 1000.0
+        DispatchQueue.main.async { self.status = text }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.wantLink else { return }
+            if self.overUsb {
+                self.connectUsb()
+            } else {
+                self.connect(host: self.lastHost, pairing: self.lastPairing, overUsb: false)
+            }
+        }
+        reconnectWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func cancelReconnectTimer() {
+        reconnectWork?.cancel()
+        reconnectWork = nil
     }
 
     private func receive(_ token: Int) {
@@ -153,9 +227,14 @@ final class PhoneSession: ObservableObject {
             if error != nil || data == nil && error == nil && self.connection?.state != .ready {
                 if token == self.generation {
                     self.pairedFlag = false
+                    let retry = self.wantLink
                     DispatchQueue.main.async {
                         self.paired = false
-                        self.status = "Disconnected"
+                        if retry {
+                            self.scheduleReconnect()
+                        } else {
+                            self.status = "Disconnected"
+                        }
                     }
                 }
                 return
@@ -187,8 +266,12 @@ final class PhoneSession: ObservableObject {
         switch message {
         case .hello:
             pairedFlag = true
+            reconnectAttempt = 0
+            cancelReconnectTimer()
             let label = self.overUsb ? "Connected · USB" : "Connected · Wi-Fi"
             DispatchQueue.main.async {
+                self.wantLink = true
+                self.wantsLink = true
                 self.paired = true
                 self.status = label
             }
@@ -215,8 +298,12 @@ final class PhoneSession: ObservableObject {
             send(FrameCodec.encodePong())
         case let .pairReject(reason):
             let text = reason == "busy" ? "The phone is already paired with another computer." : "The pairing code was rejected."
-            stopLink()
+            wantLink = false
+            reconnectAttempt = 0
+            cancelReconnectTimer()
+            closeSocket()
             DispatchQueue.main.async {
+                self.wantsLink = false
                 self.paired = false
                 self.status = text
             }

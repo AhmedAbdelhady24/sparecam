@@ -317,6 +317,7 @@ class StreamService : Service() {
             clientConnected.set(false)
             closeClient()
             if (running.get()) {
+                // ponytail: accept loop already re-listens; desktop owns reconnect backoff.
                 _state.value = _state.value.copy(clientConnected = false, status = "Waiting for a computer")
             }
         }

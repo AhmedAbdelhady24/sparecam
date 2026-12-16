@@ -16,6 +16,7 @@
 		A10000000000000000000028 /* CameraExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010; };
 		A10000000000000000000029 /* SpareCamExtension.systemextension in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A1000000000000000000002A /* SpareCam.icns in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013; };
+		A1000000000000000000002B /* ReconnectPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,6 +59,7 @@
 		A10000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = SpareCamExtension/Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000012 /* SpareCamExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = SpareCamExtension/SpareCamExtension.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000013 /* SpareCam.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = SpareCam/Resources/SpareCam.icns; sourceTree = "<group>"; };
+		A10000000000000000000014 /* ReconnectPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpareCam/ReconnectPolicy.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -95,6 +97,7 @@
 				A10000000000000000000006 /* SpareCamApp.swift */,
 				A10000000000000000000007 /* ContentView.swift */,
 				A10000000000000000000008 /* PhoneSession.swift */,
+				A10000000000000000000014 /* ReconnectPolicy.swift */,
 				A10000000000000000000009 /* FrameWriter.swift */,
 				A1000000000000000000000A /* AudioMonitor.swift */,
 				A1000000000000000000000B /* ExtensionActivator.swift */,
@@ -192,6 +195,7 @@
 				A10000000000000000000021 /* SpareCamApp.swift in Sources */,
 				A10000000000000000000022 /* ContentView.swift in Sources */,
 				A10000000000000000000023 /* PhoneSession.swift in Sources */,
+				A1000000000000000000002B /* ReconnectPolicy.swift in Sources */,
 				A10000000000000000000024 /* FrameWriter.swift in Sources */,
 				A10000000000000000000025 /* AudioMonitor.swift in Sources */,
 				A10000000000000000000026 /* ExtensionActivator.swift in Sources */,
