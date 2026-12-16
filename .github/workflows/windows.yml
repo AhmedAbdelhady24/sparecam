@@ -86,7 +86,11 @@ jobs:
           if (-not (Test-Path $capture)) { throw "Missing $capture" }
           & $capture $installedDll
           if ($LASTEXITCODE -ne 0) {
-            throw "VCamCaptureE2E (smoke install) failed with exit $LASTEXITCODE (7=black/no samples, 10=elevated Start)"
+            throw "VCamCaptureE2E (smoke install) failed with exit $LASTEXITCODE (7=black/no samples, 9=no Frame Server log, 10=elevated Start)"
+          }
+          if (Test-Path "C:\ProgramData\SpareCam\source.log") {
+            Write-Host "--- source.log (tail) ---"
+            Get-Content "C:\ProgramData\SpareCam\source.log" -Tail 40 | Write-Host
           }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out

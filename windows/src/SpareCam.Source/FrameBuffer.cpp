@@ -1,4 +1,5 @@
 #include "FrameBuffer.h"
+#include "SourceLog.h"
 
 #include <aclapi.h>
 #include <cstring>
@@ -11,11 +12,13 @@ namespace {
 HANDLE g_file = INVALID_HANDLE_VALUE;
 HANDLE g_mutex = nullptr;
 bool g_usedLocalFallback = false;
+bool g_mutexIsGlobal = false;
 std::wstring g_mappedPath;
 
-// Two processes each calling CreateFileMapping(unnamed) on the same file do NOT share a
-// coherent view (MSDN). Frame Server then kept serving black NV12 while the app wrote
-// "successfully". Use ReadFile/WriteFile under a mutex so Local Service sees the bytes.
+// Coherent cross-process bus: ReadFile/WriteFile under a Global\ mutex.
+// Unnamed CreateFileMapping views of the same file are NOT coherent (MSDN) — that left
+// Teams black while in-app preview worked. Public\ fallback also split the app and
+// Frame Server onto different files; ProgramData only.
 
 void FillEveryoneSa(SECURITY_DESCRIPTOR* sd, SECURITY_ATTRIBUTES* sa) {
     InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
@@ -40,22 +43,13 @@ std::wstring CommonAppDataRoot() {
     return L"C:\\ProgramData";
 }
 
-std::wstring PublicRoot() {
-    wchar_t profile[MAX_PATH] = {};
-    if (GetEnvironmentVariableW(L"PUBLIC", profile, MAX_PATH) > 0) {
-        return profile;
-    }
-    return L"C:\\Users\\Public";
-}
-
-// Frame Server runs as Local Service (LS). users-modify alone is not enough — LS is
-// not in Users.
 bool ApplyFrameBusAcl(const std::wstring& path) {
     PSECURITY_DESCRIPTOR sd = nullptr;
     // SYSTEM + Administrators full; LocalService + Users + Everyone modify. Protected DACL.
     const wchar_t* sddl =
         L"D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;LS)(A;OICI;0x1301bf;;;BU)(A;OICI;0x1301bf;;;WD)";
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) {
+        SourceLog("ApplyFrameBusAcl ConvertSDDL failed err=%lu path", GetLastError());
         return false;
     }
     BOOL present = FALSE;
@@ -74,6 +68,9 @@ bool ApplyFrameBusAcl(const std::wstring& path) {
         dacl,
         nullptr);
     LocalFree(sd);
+    if (err != ERROR_SUCCESS) {
+        SourceLog("ApplyFrameBusAcl SetNamedSecurityInfo failed err=%lu", err);
+    }
     return err == ERROR_SUCCESS;
 }
 
@@ -82,21 +79,31 @@ HRESULT EnsureDirectory(const std::wstring& dir) {
     SECURITY_ATTRIBUTES sa;
     FillEveryoneSa(&sd, &sa);
     if (!CreateDirectoryW(dir.c_str(), &sa) && GetLastError() != ERROR_ALREADY_EXISTS) {
-        return HRESULT_FROM_WIN32(GetLastError());
+        const DWORD err = GetLastError();
+        SourceLog("EnsureDirectory CreateDirectory failed err=%lu", err);
+        return HRESULT_FROM_WIN32(err);
     }
     ApplyFrameBusAcl(dir);
     return S_OK;
 }
 
-HANDLE CreateSharedMutex() {
+HANDLE CreateSharedMutex(bool* isGlobal) {
+    *isGlobal = false;
     SECURITY_DESCRIPTOR sd;
     SECURITY_ATTRIBUTES sa;
     FillEveryoneSa(&sd, &sa);
-    // Global\ mutex is visible to Frame Server in session 0. Creating a Global\ mutex
-    // does not require SeCreateGlobalPrivilege (that privilege is for file-mapping objects).
+    // Global\ is visible to Frame Server in session 0. Creating a Global\ mutex does not
+    // require SeCreateGlobalPrivilege (that privilege is for file-mapping objects).
     HANDLE mutex = CreateMutexW(&sa, FALSE, L"Global\\SpareCamFrameMutex");
+    if (mutex) {
+        *isGlobal = true;
+        return mutex;
+    }
+    const DWORD globalErr = GetLastError();
+    SourceLog("CreateMutex Global\\SpareCamFrameMutex failed err=%lu — Frame Server may not share the lock", globalErr);
+    mutex = CreateMutexW(&sa, FALSE, L"Local\\SpareCamFrameMutex");
     if (!mutex) {
-        mutex = CreateMutexW(&sa, FALSE, L"Local\\SpareCamFrameMutex");
+        SourceLog("CreateMutex Local\\SpareCamFrameMutex failed err=%lu", GetLastError());
     }
     return mutex;
 }
@@ -122,6 +129,8 @@ bool OpenFrameFile(const std::wstring& filePath) {
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
     if (file == INVALID_HANDLE_VALUE) {
+        SourceLog("OpenFrameFile CreateFile failed err=%lu", GetLastError());
+        SourceLogW(L"OpenFrameFile path=%s", filePath.c_str());
         return false;
     }
     ApplyFrameBusAcl(filePath);
@@ -132,8 +141,6 @@ bool OpenFrameFile(const std::wstring& filePath) {
         return false;
     }
 
-    // Never SetEndOfFile while another process already has the file open for mapping/IO
-    // at a smaller size if we can avoid it — only grow when too small.
     if (existing.QuadPart < static_cast<LONGLONG>(kFrameBytes)) {
         LARGE_INTEGER size;
         size.QuadPart = static_cast<LONGLONG>(kFrameBytes);
@@ -142,16 +149,21 @@ bool OpenFrameFile(const std::wstring& filePath) {
             if (!GetFileSizeEx(file, &existing) ||
                 existing.QuadPart < static_cast<LONGLONG>(kFrameBytes)) {
                 CloseHandle(file);
+                SourceLog("OpenFrameFile grow failed err=%lu", err);
                 SetLastError(err);
                 return false;
             }
         }
     }
 
+    bool mutexGlobal = false;
+    HANDLE mutex = CreateSharedMutex(&mutexGlobal);
     g_file = file;
-    g_mutex = CreateSharedMutex();
+    g_mutex = mutex;
+    g_mutexIsGlobal = mutexGlobal;
     g_usedLocalFallback = false;
     g_mappedPath = filePath;
+    SourceLogW(L"OpenFrameFile OK path=%s mutexGlobal=%d", filePath.c_str(), mutexGlobal ? 1 : 0);
     return true;
 }
 
@@ -175,21 +187,16 @@ HRESULT FrameBufferEnsure() {
         return S_OK;
     }
 
-    // Prefer ProgramData only — Public fallback let the app and Frame Server open different
-    // files and Teams stayed black. Keep Public as last resort with the same leaf name.
-    const std::vector<std::wstring> candidates = {
-        JoinPath(JoinPath(CommonAppDataRoot(), L"SpareCam"), L"frame.dat"),
-        JoinPath(JoinPath(PublicRoot(), L"SpareCam"), L"frame.dat"),
-    };
-    for (const auto& path : candidates) {
-        if (OpenFrameFile(path)) {
-            return S_OK;
-        }
+    // ProgramData only. Public\ fallback let the app and Local Service Frame Server open
+    // different files → Teams listed SpareCam but stayed black.
+    const std::wstring path = JoinPath(JoinPath(CommonAppDataRoot(), L"SpareCam"), L"frame.dat");
+    if (OpenFrameFile(path)) {
+        return S_OK;
     }
 
-    // Do NOT fall back to Local\ — Frame Server (session 0) would use a different store.
     g_usedLocalFallback = false;
     g_mappedPath.clear();
+    SourceLog("FrameBufferEnsure ACCESS_DENIED for ProgramData frame.dat");
     return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
 }
 
@@ -212,7 +219,9 @@ HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, i
     if (FAILED(hr)) {
         return hr;
     }
-    if (!LockBus(200)) {
+    // Writes can take >50ms (720p + FlushFileBuffers). Readers must wait long enough.
+    if (!LockBus(2000)) {
+        SourceLog("FrameBufferWrite LockBus timeout");
         return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
     }
 
@@ -232,7 +241,6 @@ HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, i
         return HRESULT_FROM_WIN32(err);
     }
 
-    // Preserve/bump frameIndex from the previous header when possible.
     FrameHeader previous{};
     DWORD readBytes = 0;
     if (ReadFile(g_file, &previous, sizeof(previous), &readBytes, nullptr) &&
@@ -253,6 +261,7 @@ HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, i
     if (!WriteFile(g_file, &header, sizeof(header), &written, nullptr) || written != sizeof(header)) {
         const DWORD err = GetLastError();
         UnlockBus();
+        SourceLog("FrameBufferWrite header failed err=%lu", err);
         return HRESULT_FROM_WIN32(err);
     }
     written = 0;
@@ -260,10 +269,21 @@ HRESULT FrameBufferWrite(int width, int height, const uint8_t* nv12, int size, i
         written != static_cast<DWORD>(size)) {
         const DWORD err = GetLastError();
         UnlockBus();
+        SourceLog("FrameBufferWrite payload failed err=%lu", err);
         return HRESULT_FROM_WIN32(err);
     }
     FlushFileBuffers(g_file);
     UnlockBus();
+
+    if ((header.frameIndex % 30) == 1) {
+        SourceLog(
+            "FrameBufferWrite ok idx=%llu %ux%u bytes=%u mutexGlobal=%d",
+            static_cast<unsigned long long>(header.frameIndex),
+            header.width,
+            header.height,
+            header.payloadBytes,
+            g_mutexIsGlobal ? 1 : 0);
+    }
     return S_OK;
 }
 
@@ -275,7 +295,8 @@ HRESULT FrameBufferRead(uint8_t* dest, uint32_t destBytes, uint32_t* width, uint
     if (FAILED(hr)) {
         return hr;
     }
-    if (!LockBus(50)) {
+    // Frame Server RequestSample is frequent; wait out an in-flight 720p flush.
+    if (!LockBus(2000)) {
         return S_FALSE;
     }
 

@@ -7,6 +7,8 @@ add_library(SpareCamSource SHARED
   FrameBuffer.h
   MediaSource.cpp
   MediaSource.h
+  SourceLog.cpp
+  SourceLog.h
   VirtualCamera.cpp
   SpareCamSource.def
 )

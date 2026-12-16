@@ -1,6 +1,7 @@
 #include "MediaSource.h"
 
 #include "FrameBuffer.h"
+#include "SourceLog.h"
 
 #include <ks.h>
 #include <ksmedia.h>
@@ -538,7 +539,27 @@ HRESULT SpareCamStream::CreateSample(IMFSample** sampleOut, IUnknown* token) {
     uint32_t srcW = 0;
     uint32_t srcH = 0;
     uint64_t pts = 0;
-    const HRESULT read = FrameBufferRead(scratch_.data(), static_cast<uint32_t>(scratch_.size()), &srcW, &srcH, &pts);
+    // Retry: writer may hold the Global mutex during a 720p FlushFileBuffers.
+    HRESULT read = S_FALSE;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        read = FrameBufferRead(scratch_.data(), static_cast<uint32_t>(scratch_.size()), &srcW, &srcH, &pts);
+        if (read == S_OK && srcW > 0 && srcH > 0) {
+            break;
+        }
+        Sleep(5);
+    }
+    static LONG s_sampleLog = 0;
+    const LONG n = InterlockedIncrement(&s_sampleLog);
+    if (n <= 5 || (n % 90) == 0) {
+        SourceLog(
+            "CreateSample negotiated=%ux%u read=0x%08lX src=%ux%u path=%ls",
+            width,
+            height,
+            static_cast<unsigned long>(read),
+            srcW,
+            srcH,
+            FrameBufferMappedPath());
+    }
     IMFMediaBuffer* buffer = nullptr;
     hr = MFCreateMemoryBuffer(size, &buffer);
     if (FAILED(hr)) return hr;
@@ -621,11 +642,15 @@ public:
     STDMETHODIMP ActivateObject(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
+        SourceLog("IMFActivate::ActivateObject");
 
         if (!source_) {
             IMFMediaSource* source = nullptr;
             HRESULT hr = CreateSpareCamSource(&source);
-            if (FAILED(hr)) return hr;
+            if (FAILED(hr)) {
+                SourceLog("CreateSpareCamSource failed hr=0x%08lX", static_cast<unsigned long>(hr));
+                return hr;
+            }
 
             // Pipeline attributes set on the activate must land on the source store.
             IMFMediaSourceEx* sourceEx = nullptr;
