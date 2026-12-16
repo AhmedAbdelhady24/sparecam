@@ -459,7 +459,7 @@
                             <TextBlock Text="Wi-Fi code" Style="{StaticResource FieldLabel}" />
                             <TextBox x:Name="Pairing" FontFamily="Consolas" FontSize="22" />
                         </StackPanel>
-                        <Button Content="Register camera as administrator" Style="{StaticResource Ghost}" Margin="0,12,0,0" Click="Admin_Click" />
+                        <Button x:Name="AdminRegister" Content="Register camera as administrator" Style="{StaticResource Ghost}" Margin="0,12,0,0" Visibility="Collapsed" Click="Admin_Click" />
                         <TextBlock x:Name="Latency" Text="Delay —" Margin="0,12,0,0" Foreground="{StaticResource Muted}" FontSize="12" />
                     </StackPanel>
                 </Border>

@@ -244,8 +244,10 @@ struct ContentView: View {
         }
         .onChange(of: session.paired) { _, paired in
             if paired {
+                // Re-push local UI state after a drop so mirror / stream settings match again.
+                push()
                 routeAudio()
-            } else {
+            } else if !session.wantsLink {
                 AudioMonitor.shared.stop()
             }
         }
@@ -322,7 +324,11 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(session.status)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(session.paired ? Chrome.foam : Chrome.muted)
+                .foregroundStyle(
+                    session.paired || session.status.hasPrefix("Reconnecting")
+                        ? Chrome.foam
+                        : Chrome.muted
+                )
             card {
                 Text("Connection")
                     .font(.system(size: 15, weight: .semibold))
@@ -368,12 +374,12 @@ struct ContentView: View {
     }
 
     private var linkActionTitle: String {
-        if session.paired { return "Disconnect" }
+        if session.paired || session.wantsLink { return "Disconnect" }
         return link == "USB" ? "Connect USB" : "Connect Wi-Fi"
     }
 
     private func linkAction() {
-        if session.paired {
+        if session.paired || session.wantsLink {
             session.disconnect()
         } else if link == "USB" {
             session.connectUsb()

@@ -22,9 +22,12 @@ public partial class MainWindow : Window
         _session.Status += text =>
         {
             Status.Text = text;
-            Status.Foreground = text.StartsWith("Connected ")
+            var live = text.StartsWith("Connected ", StringComparison.Ordinal);
+            var retrying = text.StartsWith("Reconnecting", StringComparison.Ordinal);
+            Status.Foreground = live || retrying
                 ? (System.Windows.Media.Brush)FindResource("Foam")
                 : (System.Windows.Media.Brush)FindResource("Muted");
+            RefreshLinkAction();
         };
         _session.PhonesChanged += phones =>
         {
@@ -67,9 +70,11 @@ public partial class MainWindow : Window
     {
         _session.StartDiscovery();
         RefreshCableHint();
+        AdminRegister.Visibility = Visibility.Collapsed;
         if (!NativeCamera.TryLoad(out var error))
         {
             CameraStatus.Text = error + " Teams will not list a camera until that DLL is running.";
+            AdminRegister.Visibility = Visibility.Visible;
             return;
         }
         var registered = NativeCamera.SpareCam_Register();
@@ -112,6 +117,7 @@ public partial class MainWindow : Window
 
         var stage = NativeCamera.StartStage();
         var stageText = string.IsNullOrWhiteSpace(stage) ? "IMFVirtualCamera::Start" : stage;
+        AdminRegister.Visibility = Visibility.Visible;
         CameraStatus.Text =
             "The virtual camera did not start (0x" + started.ToString("X8") +
             ") at " + stageText +
@@ -239,9 +245,11 @@ public partial class MainWindow : Window
         _paired = paired;
         if (paired)
         {
+            // Re-push local UI state after a drop so mirror / stream settings match again.
+            PushControl();
             AudioRoute_Changed(this, new RoutedEventArgs());
         }
-        else
+        else if (!_session.WantsLink)
         {
             _audio.Stop();
         }
@@ -263,16 +271,17 @@ public partial class MainWindow : Window
 
     private void RefreshLinkAction()
     {
-        LinkAction.Content = _paired
+        LinkAction.Content = _paired || _session.WantsLink
             ? "Disconnect"
             : UsbLink.Visibility == Visibility.Visible ? "Connect USB" : "Connect Wi-Fi";
     }
 
     private void LinkAction_Click(object sender, RoutedEventArgs e)
     {
-        if (_paired)
+        if (_paired || _session.WantsLink)
         {
             _session.Disconnect();
+            RefreshLinkAction();
             return;
         }
         if (UsbLink.Visibility == Visibility.Visible)
