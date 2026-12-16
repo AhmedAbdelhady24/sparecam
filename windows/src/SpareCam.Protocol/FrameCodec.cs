@@ -42,6 +42,10 @@ public sealed class ControlState
     public string Buffer { get; set; } = "latest";
     public bool Mirror { get; set; }
 
+    /// <summary>Front camera starts mirrored like a selfie; back camera starts unmirrored.</summary>
+    public static bool DefaultMirror(string facing) =>
+        string.Equals(facing, "front", StringComparison.OrdinalIgnoreCase);
+
     public void ApplyPreset()
     {
         switch (Preset)

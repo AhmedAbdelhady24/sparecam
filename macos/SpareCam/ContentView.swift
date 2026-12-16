@@ -294,7 +294,7 @@ struct ContentView: View {
                 .pickerStyle(.menu)
             }
             labeled("Lens") {
-                Picker("", selection: $control.facing) {
+                Picker("", selection: facingBinding) {
                     Text("back").tag("back")
                     Text("front").tag("front")
                 }
@@ -302,6 +302,7 @@ struct ContentView: View {
                 .pickerStyle(.menu)
             }
             Toggle("Light", isOn: $control.torch)
+            Toggle("Mirror", isOn: $control.mirror)
             labeled("Rotation") {
                 Picker("", selection: $control.rotation) {
                     Text("0°").tag(0)
@@ -379,6 +380,18 @@ struct ContentView: View {
             set: { value in
                 control.preset = value
                 control.applyPreset()
+            }
+        )
+    }
+
+    /// Front defaults mirrored; back defaults off. Manual Mirror wins until the lens changes.
+    private var facingBinding: Binding<String> {
+        Binding(
+            get: { control.facing },
+            set: { value in
+                guard value != control.facing else { return }
+                control.facing = value
+                control.mirror = ControlState.defaultMirror(for: value)
             }
         )
     }

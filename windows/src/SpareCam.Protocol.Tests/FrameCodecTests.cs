@@ -31,6 +31,7 @@ public class FrameCodecTests
         Assert.Equal(0.0, state.Ev);
         Assert.Equal("latest", state.Buffer);
         Assert.Equal(60, state.JpegQuality);
+        Assert.False(state.Mirror);
 
         var video = Assert.IsType<StreamMessage.Video>(messages[3]);
         Assert.Equal(1_000_000, video.PtsUs);
@@ -75,5 +76,26 @@ public class FrameCodecTests
         quality.ApplyPreset();
         Assert.Equal(1920, quality.Width);
         Assert.Equal("latest", quality.Buffer);
+    }
+
+    [Fact]
+    public void MirrorRoundTrips()
+    {
+        var state = new ControlState { Mirror = true, Facing = "front" };
+        var encoded = FrameCodec.EncodeControl(state);
+        var messages = FrameCodec.DecodeAll(encoded);
+        var control = Assert.IsType<StreamMessage.Control>(Assert.Single(messages));
+        var decoded = ControlState.FromJson(control.Fields);
+        Assert.True(decoded.Mirror);
+        Assert.Equal("front", decoded.Facing);
+    }
+
+    [Theory]
+    [InlineData("back", false)]
+    [InlineData("front", true)]
+    [InlineData("FRONT", true)]
+    public void DefaultMirrorFollowsFacing(string facing, bool expected)
+    {
+        Assert.Equal(expected, ControlState.DefaultMirror(facing));
     }
 }
