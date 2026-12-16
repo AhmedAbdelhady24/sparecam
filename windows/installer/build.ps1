@@ -29,6 +29,13 @@ if (-not (Test-Path $dll)) {
 }
 Copy-Item $dll (Join-Path $outInstall "SpareCam.Source.dll") -Force
 
+# Versioned shortcut icon (must match MyAppIconFile in SpareCam.iss). Bump the
+# filename when artwork changes so Windows does not keep a stale icon-cache entry.
+$iconSrc = Join-Path $RepoRoot "windows\src\SpareCam.App\SpareCam.ico"
+$iconDst = Join-Path $outInstall "SpareCam-icon-v2.ico"
+if (-not (Test-Path $iconSrc)) { throw "Missing $iconSrc" }
+Copy-Item $iconSrc $iconDst -Force
+
 $iscc = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "${env:LocalAppData}\Programs\Inno Setup 6\ISCC.exe"
