@@ -99,7 +99,6 @@
             <Setter Property="Foreground" Value="{StaticResource Foam}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Padding" Value="12,8" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBoxItem">
@@ -108,19 +107,15 @@
                                 CornerRadius="8"
                                 Padding="{TemplateBinding Padding}"
                                 Margin="4,2">
-                            <!-- TextElement.Foreground so string items stay Foam, not system black. -->
-                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
-                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center" />
+                            <!-- ponytail: TextElement.Foreground is the actual fix; string items ignore Style Foreground otherwise. -->
+                            <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsHighlighted" Value="True">
                                 <Setter TargetName="ItemChrome" Property="Background" Value="{StaticResource RaisedFill}" />
-                                <Setter Property="Foreground" Value="{StaticResource Foam}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="ItemChrome" Property="Background" Value="{StaticResource GhostFill}" />
-                                <Setter Property="Foreground" Value="{StaticResource Foam}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{StaticResource Soft}" />
@@ -231,7 +226,6 @@
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{StaticResource Soft}" />
-                                <Setter Property="Opacity" Value="0.85" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -400,11 +394,9 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ItemChrome" Property="Background" Value="{StaticResource FieldHover}" />
-                                <Setter Property="Foreground" Value="{StaticResource Foam}" />
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="ItemChrome" Property="Background" Value="{StaticResource RaisedFill}" />
-                                <Setter Property="Foreground" Value="{StaticResource Foam}" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Foreground" Value="{StaticResource Soft}" />
