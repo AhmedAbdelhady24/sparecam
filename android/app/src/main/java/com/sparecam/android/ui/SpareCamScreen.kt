@@ -346,7 +346,15 @@ private fun CameraStage(
                         description = "Switch camera",
                         icon = Icons.Filled.Cameraswitch,
                         onClick = {
-                            onControl(control.copy(facing = if (control.facing == "front") "back" else "front"))
+                            run {
+                                val nextFacing = if (control.facing == "front") "back" else "front"
+                                onControl(
+                                    control.copy(
+                                        facing = nextFacing,
+                                        mirror = nextFacing == "front",
+                                    ),
+                                )
+                            }
                         },
                     )
                 }

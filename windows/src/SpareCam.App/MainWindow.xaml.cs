@@ -156,6 +156,7 @@ public partial class MainWindow : Window
         Preset.SelectedItem = _control.Preset;
         Facing.SelectedItem = _control.Facing;
         Torch.IsChecked = _control.Torch;
+        Mirror.IsChecked = _control.Mirror;
         Mic.IsChecked = _control.Mic;
         Zoom.Value = _control.Zoom;
         Exposure.Value = _control.Ev;
@@ -229,6 +230,7 @@ public partial class MainWindow : Window
         _control.JpegQuality = state.JpegQuality;
         _control.Mic = state.Mic;
         _control.Buffer = state.Buffer;
+        _control.Mirror = state.Mirror;
         ApplyStateToControls();
     }
 
@@ -314,8 +316,12 @@ public partial class MainWindow : Window
             _control.ApplyPreset();
             ApplyStateToControls();
         }
-        _control.Facing = Facing.SelectedItem as string ?? "back";
+        var facing = Facing.SelectedItem as string ?? "back";
+        var facingChanged = facing != _control.Facing;
+        _control.Facing = facing;
         _control.Torch = Torch.IsChecked == true;
+        // Front defaults to mirrored (selfie); back defaults off. Manual Mirror wins until the lens changes.
+        _control.Mirror = facingChanged ? ControlState.DefaultMirror(facing) : Mirror.IsChecked == true;
         _control.Rotation = int.TryParse(Rotation.SelectedItem as string, out var rotation) ? rotation : 0;
         _control.Mic = Mic.IsChecked == true;
         _control.Zoom = Math.Round(Zoom.Value, 1);
@@ -338,6 +344,10 @@ public partial class MainWindow : Window
                 _control.Width = 1280;
                 _control.Height = 720;
                 break;
+        }
+        if (facingChanged)
+        {
+            ApplyStateToControls();
         }
     }
 
