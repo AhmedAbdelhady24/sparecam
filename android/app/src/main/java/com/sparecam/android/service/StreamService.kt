@@ -519,40 +519,48 @@ class StreamService : Service() {
 
     // ponytail: one encoder, newest frame only. A slow 1080p jpeg must not stall the camera.
     private fun encoderLoop() {
-        while (true) {
-            val job = synchronized(encodeLock) {
-                while (running.get() && encodeJob == null) {
-                    encodeLock.wait(200)
-                }
-                if (!running.get()) return
-                val next = encodeJob
-                encodeJob = null
-                next
-            } ?: continue
-            try {
-                val framed = if (job.deskView) {
-                    DeskWarpGles.current().warp(job.nv21, job.width, job.height, job.deskCorners)
-                } else {
-                    Yuv.Rotated(job.nv21, job.width, job.height)
-                }
-                val (jpeg, width, height) = Yuv.nv21ToJpeg(
-                    framed.bytes,
-                    framed.width,
-                    framed.height,
-                    job.rotation,
-                    job.quality,
-                    job.mirror,
-                )
-                val pending = PendingFrame(job.ptsUs, width, height, jpeg)
-                if (job.smooth) {
-                    if (!smoothQueue.offer(pending)) {
-                        smoothQueue.poll()
-                        smoothQueue.offer(pending)
+        try {
+            while (true) {
+                val job = synchronized(encodeLock) {
+                    while (running.get() && encodeJob == null) {
+                        encodeLock.wait(200)
                     }
-                } else {
-                    latestFrame.set(pending)
-                    synchronized(sendLock) { sendLock.notifyAll() }
+                    if (!running.get()) return
+                    val next = encodeJob
+                    encodeJob = null
+                    next
+                } ?: continue
+                try {
+                    val framed = if (job.deskView) {
+                        DeskWarpGles.current().warp(job.nv21, job.width, job.height, job.deskCorners)
+                    } else {
+                        Yuv.Rotated(job.nv21, job.width, job.height)
+                    }
+                    val (jpeg, width, height) = Yuv.nv21ToJpeg(
+                        framed.bytes,
+                        framed.width,
+                        framed.height,
+                        job.rotation,
+                        job.quality,
+                        job.mirror,
+                    )
+                    val pending = PendingFrame(job.ptsUs, width, height, jpeg)
+                    if (job.smooth) {
+                        if (!smoothQueue.offer(pending)) {
+                            smoothQueue.poll()
+                            smoothQueue.offer(pending)
+                        }
+                    } else {
+                        latestFrame.set(pending)
+                        synchronized(sendLock) { sendLock.notifyAll() }
+                    }
+                } catch (_: Exception) {
                 }
+            }
+        } finally {
+            // EGL context is bound to this thread — tear it down here, not from stopStreaming.
+            try {
+                DeskWarpGles.release()
             } catch (_: Exception) {
             }
         }
