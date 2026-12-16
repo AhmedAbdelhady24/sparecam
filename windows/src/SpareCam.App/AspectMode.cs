@@ -2,10 +2,7 @@ using Microsoft.Win32;
 
 namespace SpareCam;
 
-/// <summary>
-/// How phone frames map into the fixed virtual-camera canvas (usually 1280×720).
-/// Fit = preserve aspect with black bars (default). Fill = centre-crop to cover.
-/// </summary>
+// Fit = bars (default). Fill = centre-crop. Canvas is usually 1280×720.
 public enum AspectMode
 {
     Fit = 0,

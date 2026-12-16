@@ -16,11 +16,7 @@ public static class Nv12
         return (640, 480);
     }
 
-    /// <summary>
-    /// Layout for mapping a source rectangle into an even-sized output canvas.
-    /// Fit: scaled size ≤ canvas, offsets are destination paste origin, SrcX/SrcY unused (0).
-    /// Fill: ScaledW/H ≥ canvas; SrcX/SrcY is the crop origin in the scaled image; offsets 0.
-    /// </summary>
+    // Fit: paste centred with bars. Fill: crop SrcX/SrcY. Even sizes only.
     public static AspectLayout ComputeLayout(int srcW, int srcH, int outW, int outH, AspectMode mode)
     {
         if (srcW <= 0 || srcH <= 0 || outW <= 0 || outH <= 0)
