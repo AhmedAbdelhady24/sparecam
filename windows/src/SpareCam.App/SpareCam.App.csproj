@@ -8,7 +8,7 @@
     <RootNamespace>SpareCam</RootNamespace>
     <AssemblyName>SpareCam</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
     <ApplicationIcon>SpareCam.ico</ApplicationIcon>
     <Company>SpareCam</Company>
     <Product>SpareCam</Product>
