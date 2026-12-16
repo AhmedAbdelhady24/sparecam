@@ -272,9 +272,13 @@ private fun CameraStage(
             )
             Text(
                 state.status,
-                color = if (lit) ink else Color.White,
+                color = when {
+                    lit -> ink
+                    state.control.deskFallback && state.control.deskView -> Color(0xFFFFB74D)
+                    else -> Color.White
+                },
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = if (state.control.deskFallback && state.control.deskView) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
             )

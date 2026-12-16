@@ -41,6 +41,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.sparecam.android.R
+import com.sparecam.android.camera.DeskViewLens
 import com.sparecam.android.camera.Yuv
 import com.sparecam.android.protocol.ControlState
 import com.sparecam.android.protocol.FrameCodec
@@ -216,19 +217,24 @@ class StreamService : Service() {
 
     fun updateControl(next: ControlState, fromNetwork: Boolean) {
         val previous = _state.value.control
-        val changedCapture = previous.facing != next.facing ||
-            previous.width != next.width ||
-            previous.height != next.height ||
-            previous.fps != next.fps
-        _state.update { it.copy(control = next.copy()) }
+        // Phone owns deskFallback; clear it when Desk View turns off, else keep until rebind.
+        val merged = next.copy(
+            deskFallback = if (next.deskView) previous.deskFallback else false,
+        )
+        val changedCapture = previous.facing != merged.facing ||
+            previous.width != merged.width ||
+            previous.height != merged.height ||
+            previous.fps != merged.fps ||
+            previous.deskView != merged.deskView
+        _state.update { it.copy(control = merged.copy()) }
         if (changedCapture && running.get()) {
             main.post { bindCamera() }
         } else {
             main.post { applyLiveControls() }
         }
-        if (previous.mic != next.mic) restartAudio()
+        if (previous.mic != merged.mic) restartAudio()
         if (!fromNetwork && clientConnected.get()) {
-            writeFrame(FrameCodec.encodeControl(next))
+            writeFrame(FrameCodec.encodeControl(merged))
         }
     }
 
@@ -407,11 +413,9 @@ class StreamService : Service() {
             provider = cameraProvider
             cameraProvider.unbindAll()
             val control = _state.value.control
-            val selector = if (control.facing == "front") {
-                CameraSelector.DEFAULT_FRONT_CAMERA
-            } else {
-                CameraSelector.DEFAULT_BACK_CAMERA
-            }
+            val deskSelection = resolveDeskViewSelector(control)
+            val selector = deskSelection.selector
+            val useFrontFps = !control.deskView && control.facing == "front"
             val resolution = ResolutionSelector.Builder()
                 .setResolutionStrategy(
                     ResolutionStrategy(
@@ -427,7 +431,7 @@ class StreamService : Service() {
             try {
                 Camera2Interop.Extender(analysisBuilder).setCaptureRequestOption(
                     CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                    fpsRange(control.facing == "front", control.fps),
+                    fpsRange(useFrontFps, control.fps),
                 )
             } catch (_: Exception) {
             }
@@ -442,20 +446,75 @@ class StreamService : Service() {
                 }
             }
             try {
-                camera = if (preview == null) {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, analysis)
-                } else {
-                    cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                var usedFallback = deskSelection.fallback
+                camera = try {
+                    bindUseCase(cameraProvider, selector, preview, analysis)
+                } catch (bindError: Exception) {
+                    if (!control.deskView || deskSelection.fallback) throw bindError
+                    // UW id rejected by CameraX — fall back to main rear and warn.
+                    usedFallback = true
+                    bindUseCase(cameraProvider, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                 }
+                publishDeskFallback(control.deskView && usedFallback)
                 applyLiveControls()
                 _state.value = _state.value.copy(
                     maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 8f,
-                    status = if (clientConnected.get()) "Computer connected" else "Waiting for a computer",
+                    status = deskViewStatus(control.deskView, _state.value.control.deskFallback),
                 )
             } catch (error: Exception) {
                 _state.value = _state.value.copy(status = error.message ?: "Camera failed to start")
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun bindUseCase(
+        cameraProvider: ProcessCameraProvider,
+        selector: CameraSelector,
+        preview: Preview?,
+        analysis: ImageAnalysis,
+    ): Camera = if (preview == null) {
+        cameraProvider.bindToLifecycle(lifecycleOwner, selector, analysis)
+    } else {
+        cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+    }
+
+    private data class DeskViewSelection(
+        val selector: CameraSelector,
+        val fallback: Boolean,
+    )
+
+    private fun resolveDeskViewSelector(control: ControlState): DeskViewSelection {
+        if (!control.deskView) {
+            val selector = if (control.facing == "front") {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
+            return DeskViewSelection(selector, fallback = false)
+        }
+        val manager = getSystemService(CameraManager::class.java)
+        val ultraWideId = manager?.let { DeskViewLens.pickUltraWideId(DeskViewLens.listRearLenses(it)) }
+        return if (ultraWideId != null) {
+            DeskViewSelection(DeskViewLens.selectorForCameraId(ultraWideId), fallback = false)
+        } else {
+            DeskViewSelection(CameraSelector.DEFAULT_BACK_CAMERA, fallback = true)
+        }
+    }
+
+    private fun publishDeskFallback(fallback: Boolean) {
+        val current = _state.value.control
+        if (current.deskFallback == fallback) return
+        val updated = current.copy(deskFallback = fallback)
+        _state.update { it.copy(control = updated) }
+        if (clientConnected.get()) {
+            writeFrame(FrameCodec.encodeControl(updated))
+        }
+    }
+
+    private fun deskViewStatus(deskView: Boolean, deskFallback: Boolean): String = when {
+        deskView && deskFallback -> "Desk View: no ultra-wide — using main camera"
+        clientConnected.get() -> "Computer connected"
+        else -> "Waiting for a computer"
     }
 
     private fun fpsRange(front: Boolean, fps: Int): Range<Int> {
