@@ -1,11 +1,14 @@
 #include "FrameBuffer.h"
 #include "MediaSource.h"
+#include "SourceLog.h"
 
 #include <ks.h>
 #include <ksproxy.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfvirtualcamera.h>
+#include <sddl.h>
+#include <vector>
 
 namespace {
 HANDLE g_thread = nullptr;
@@ -13,12 +16,60 @@ HANDLE g_started = nullptr;
 HANDLE g_stop = nullptr;
 HRESULT g_startHr = E_FAIL;
 wchar_t g_startStage[96] = L"";
+wchar_t g_userSid[256] = L"";
 
 const wchar_t* kCameraName = L"SpareCam";
 const wchar_t* kSourceId = L"{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}";
 
 void SetStage(const wchar_t* stage) {
     wcsncpy_s(g_startStage, stage, _TRUNCATE);
+}
+
+bool CaptureCurrentUserSid() {
+    g_userSid[0] = L'\0';
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    DWORD needed = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+    std::vector<uint8_t> buf(needed ? needed : 1);
+    const BOOL ok = GetTokenInformation(token, TokenUser, buf.data(), static_cast<DWORD>(buf.size()), &needed);
+    CloseHandle(token);
+    if (!ok) {
+        return false;
+    }
+    auto* user = reinterpret_cast<TOKEN_USER*>(buf.data());
+    LPWSTR sidStr = nullptr;
+    if (!ConvertSidToStringSidW(user->User.Sid, &sidStr) || !sidStr) {
+        return false;
+    }
+    wcsncpy_s(g_userSid, sidStr, _TRUNCATE);
+    LocalFree(sidStr);
+    FrameBufferSetUserSid(g_userSid);
+    // Persist SID so Frame Server can name Global\ objects even if attributes don't transfer.
+    SECURITY_DESCRIPTOR sd;
+    InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
+    SetSecurityDescriptorDacl(&sd, TRUE, nullptr, FALSE);
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.lpSecurityDescriptor = &sd;
+    CreateDirectoryW(L"C:\\ProgramData\\SpareCam", &sa);
+    HANDLE file = CreateFileW(
+        L"C:\\ProgramData\\SpareCam\\owner.sid",
+        GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &sa,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD written = 0;
+        const DWORD bytes = static_cast<DWORD>((wcslen(g_userSid) + 1) * sizeof(wchar_t));
+        WriteFile(file, g_userSid, bytes, &written, nullptr);
+        CloseHandle(file);
+    }
+    return g_userSid[0] != L'\0';
 }
 
 bool ProcessIsElevated() {
@@ -122,6 +173,8 @@ HRESULT CreateAndStartCamera(IMFVirtualCamera** cameraOut) {
         existing->Release();
     }
 
+    CaptureCurrentUserSid();
+
     SetStage(L"MFCreateVirtualCamera");
     IMFVirtualCamera* camera = nullptr;
     HRESULT hr = MFCreateVirtualCamera(
@@ -135,6 +188,12 @@ HRESULT CreateAndStartCamera(IMFVirtualCamera** cameraOut) {
         &camera);
     if (FAILED(hr)) {
         return hr;
+    }
+
+    // Pass owning user SID into Frame Server via camera attributes (activate CopyAllItems).
+    if (g_userSid[0]) {
+        camera->SetString(SpareCamUserSidAttribute(), g_userSid);
+        SourceLog("IMFVirtualCamera SID=%ls", g_userSid);
     }
 
     // Software-only source: do not request associated physical camera sources.
@@ -186,6 +245,7 @@ DWORD WINAPI CameraThread(LPVOID) {
 }
 
 extern "C" __declspec(dllexport) int SpareCam_CreateFrameBuffer() {
+    CaptureCurrentUserSid();
     return FrameBufferEnsure();
 }
 

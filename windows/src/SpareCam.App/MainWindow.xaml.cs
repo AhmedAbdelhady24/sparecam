@@ -72,7 +72,6 @@ public partial class MainWindow : Window
             CameraStatus.Text = error + " Teams will not list a camera until that DLL is running.";
             return;
         }
-        var created = NativeCamera.SpareCam_CreateFrameBuffer();
         var registered = NativeCamera.SpareCam_Register();
         var elevated = NativeCamera.SpareCam_IsElevated() != 0;
 
@@ -99,7 +98,10 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Start first so Frame Server can create Global\SpareCam_Frames_<SID>. Opening the
+        // ring before Start is best-effort (admin/CI); WriteFrame retries until it exists.
         var started = NativeCamera.SpareCam_StartVirtualCamera();
+        var created = NativeCamera.SpareCam_CreateFrameBuffer();
         _cameraReady = started == 0;
         if (_cameraReady)
         {
@@ -115,7 +117,7 @@ public partial class MainWindow : Window
             ") at " + stageText +
             ". Register returned 0x" + registered.ToString("X8") +
             " and the frame buffer returned 0x" + created.ToString("X8") +
-            ". Register and the frame buffer only prepare COM registration and the shared frame file; Windows Frame Server still has to activate the media source. Windows 11 22H2 or newer is required. If Teams lists SpareCam but the picture stays black, reinstall so ProgramData ACLs are refreshed. If Start keeps failing, use “Register camera as administrator” once, then open SpareCam normally.";
+            ". Register prepares COM registration; frames cross to Frame Server via a Global shared-memory ring. Windows 11 22H2 or newer is required. If Teams lists SpareCam but the picture stays black, quit Teams from the tray and reopen after SpareCam Start. If Start keeps failing, use “Register camera as administrator” once, then open SpareCam normally.";
     }
 
     private void Shutdown()

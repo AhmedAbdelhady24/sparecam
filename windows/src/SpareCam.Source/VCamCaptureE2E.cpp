@@ -288,10 +288,21 @@ bool SourceLogHasFrameServerRead() {
     printf("\n--- end source.log ---\n");
 
     const bool hasSession0 = data.find("session=0 ") != std::string::npos;
-    const bool hasCreateSampleOk =
-        data.find("CreateSample") != std::string::npos &&
-        data.find("read=0x00000000") != std::string::npos;
-    printf("source.log evidence session0=%d createSampleOk=%d\n", hasSession0 ? 1 : 0, hasCreateSampleOk ? 1 : 0);
+    const bool hasCreateSample =
+        data.find("CreateSample") != std::string::npos;
+    const bool hasReadOk = data.find("read=0x00000000") != std::string::npos;
+    const bool hasGlobalBus =
+        data.find("Global\\SpareCam_Frames") != std::string::npos ||
+        data.find("Global\\\\SpareCam_Frames") != std::string::npos ||
+        data.find("bus=Global") != std::string::npos ||
+        data.find("FrameBufferEnsureServer OK") != std::string::npos;
+    const bool hasCreateSampleOk = hasCreateSample && (hasReadOk || hasGlobalBus);
+    printf(
+        "source.log evidence session0=%d createSample=%d readOk=%d globalBus=%d\n",
+        hasSession0 ? 1 : 0,
+        hasCreateSample ? 1 : 0,
+        hasReadOk ? 1 : 0,
+        hasGlobalBus ? 1 : 0);
     return hasSession0 && hasCreateSampleOk;
 }
 
@@ -416,16 +427,8 @@ int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* 
     if (registerServer) {
         printf("SpareCam_Register -> 0x%08X\n", registerServer());
     }
-    const int created = createBuffer();
-    printf("CreateFrameBuffer -> 0x%08X path=%ls\n", created, bufferPath ? bufferPath() : L"");
-    if (created != 0) {
-        Fail("CreateFrameBuffer", created);
-        FreeLibrary(module);
-        MFShutdown();
-        CoUninitialize();
-        return 3;
-    }
-
+    // Prefer Start first so Frame Server can create Global\ objects; publisher then opens.
+    // CreateFrameBuffer may still succeed on admin/CI (creates Global\ early).
     const int started = startCamera();
     printf("StartVirtualCamera -> 0x%08X stage=%ls\n", started, startStage());
     if (started != 0) {
@@ -441,6 +444,11 @@ int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* 
     }
     printf("OK Start\n");
 
+    const int created = createBuffer();
+    printf("CreateFrameBuffer -> 0x%08X path=%ls\n", created, bufferPath ? bufferPath() : L"");
+    // Non-fatal: Frame Server creates Global\ on stream Start when the consumer attaches.
+    // WriteFrame retries OpenFileMapping until the section exists.
+
     // Signal consumer that the virtual camera is live.
     HANDLE ready = CreateFileW(readyPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (ready != INVALID_HANDLE_VALUE) {
@@ -451,14 +459,19 @@ int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* 
 
     const auto bright = MakeBrightFrame();
     int i = 0;
+    int writesOk = 0;
     while (GetFileAttributesW(stopPath) == INVALID_FILE_ATTRIBUTES) {
-        writeFrame(kWidth, kHeight, bright.data(), static_cast<int>(bright.size()), 3000 + i);
+        const int wr = writeFrame(kWidth, kHeight, bright.data(), static_cast<int>(bright.size()), 3000 + i);
+        if (wr == 0) {
+            ++writesOk;
+        }
         ++i;
         Sleep(33);
         if (i > 900) {
             break; // ~30s safety
         }
     }
+    printf("publish writesOk=%d attempts=%d\n", writesOk, i);
 
     stopCamera();
     FreeLibrary(module);

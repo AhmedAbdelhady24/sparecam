@@ -1,5 +1,6 @@
 #include "SourceLog.h"
 
+#include <sddl.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <string>
@@ -17,6 +18,21 @@ void EnsureCs() {
     }
 }
 
+bool BuildLogSa(SECURITY_ATTRIBUTES* sa, PSECURITY_DESCRIPTOR* sdOut) {
+    *sdOut = nullptr;
+    // Local Service + SYSTEM + Admins + interactive users — Frame Server must append.
+    const wchar_t* sddl = L"D:P(A;;FA;;;LS)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;IU)";
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &sd, nullptr)) {
+        return false;
+    }
+    sa->nLength = sizeof(*sa);
+    sa->lpSecurityDescriptor = sd;
+    sa->bInheritHandle = FALSE;
+    *sdOut = sd;
+    return true;
+}
+
 std::wstring LogPath() {
     wchar_t programData[MAX_PATH] = {};
     if (FAILED(SHGetFolderPathW(nullptr, CSIDL_COMMON_APPDATA, nullptr, SHGFP_TYPE_CURRENT, programData))) {
@@ -31,36 +47,50 @@ bool OpenLog() {
     }
     const std::wstring path = LogPath();
     const size_t slash = path.find_last_of(L'\\');
-    if (slash != std::wstring::npos) {
-        CreateDirectoryW(path.substr(0, slash).c_str(), nullptr);
-    }
-    // NULL DACL so Frame Server (Local Service) can append alongside the app.
-    SECURITY_DESCRIPTOR sd;
-    InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
-    SetSecurityDescriptorDacl(&sd, TRUE, nullptr, FALSE);
     SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.lpSecurityDescriptor = &sd;
-    sa.bInheritHandle = FALSE;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    const bool haveSa = BuildLogSa(&sa, &sd);
+    if (slash != std::wstring::npos) {
+        CreateDirectoryW(path.substr(0, slash).c_str(), haveSa ? &sa : nullptr);
+    }
     g_log = CreateFileW(
         path.c_str(),
-        GENERIC_WRITE,
+        FILE_APPEND_DATA | SYNCHRONIZE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        &sa,
+        haveSa ? &sa : nullptr,
         OPEN_ALWAYS,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
     if (g_log == INVALID_HANDLE_VALUE) {
+        // Retry with NULL DACL if explicit SDDL failed to open (first creator mismatch).
+        SECURITY_DESCRIPTOR nullSd;
+        InitializeSecurityDescriptor(&nullSd, SECURITY_DESCRIPTOR_REVISION);
+        SetSecurityDescriptorDacl(&nullSd, TRUE, nullptr, FALSE);
+        SECURITY_ATTRIBUTES nullSa{};
+        nullSa.nLength = sizeof(nullSa);
+        nullSa.lpSecurityDescriptor = &nullSd;
+        g_log = CreateFileW(
+            path.c_str(),
+            FILE_APPEND_DATA | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            &nullSa,
+            OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            nullptr);
+    }
+    if (sd) {
+        LocalFree(sd);
+    }
+    if (g_log == INVALID_HANDLE_VALUE) {
         return false;
     }
-    // Append: seek end after open.
-    SetFilePointer(g_log, 0, nullptr, FILE_END);
     return true;
 }
 
 void WriteLine(const char* line) {
     EnsureCs();
     EnterCriticalSection(&g_logCs);
+    OutputDebugStringA(line);
     if (OpenLog()) {
         DWORD written = 0;
         WriteFile(g_log, line, static_cast<DWORD>(strlen(line)), &written, nullptr);

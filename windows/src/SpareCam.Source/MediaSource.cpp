@@ -9,8 +9,14 @@
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
+#include <mmsystem.h>
 #include <new>
 #include <vector>
+
+#ifndef MAKEFOURCC
+#define MAKEFOURCC(ch0, ch1, ch2, ch3) \
+    ((DWORD)(BYTE)(ch0) | ((DWORD)(BYTE)(ch1) << 8) | ((DWORD)(BYTE)(ch2) << 16) | ((DWORD)(BYTE)(ch3) << 24))
+#endif
 
 // Some CI SDKs ship IMFSampleAllocatorControl without the usage enum symbols.
 #ifndef MFSampleAllocatorUsage_DoesNotNeedAllocator
@@ -72,24 +78,49 @@ void FillBlackNv12(uint8_t* dst, uint32_t w, uint32_t h) {
     memset(dst + yBytes, 128, yBytes / 2);
 }
 
-HRESULT CreateNv12Type(UINT32 width, UINT32 height, IMFMediaType** typeOut) {
+HRESULT CreateVideoType(UINT32 width, UINT32 height, REFGUID subtype, UINT32 sampleSize, INT32 stride, IMFMediaType** typeOut) {
     IMFMediaType* type = nullptr;
     HRESULT hr = MFCreateMediaType(&type);
     if (FAILED(hr)) {
         return hr;
     }
     type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+    type->SetGUID(MF_MT_SUBTYPE, subtype);
     MFSetAttributeSize(type, MF_MT_FRAME_SIZE, width, height);
     MFSetAttributeRatio(type, MF_MT_FRAME_RATE, 30, 1);
     MFSetAttributeRatio(type, MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-    type->SetUINT32(MF_MT_DEFAULT_STRIDE, width);
-    type->SetUINT32(MF_MT_SAMPLE_SIZE, width * height * 3 / 2);
+    type->SetUINT32(MF_MT_DEFAULT_STRIDE, static_cast<UINT32>(stride));
+    type->SetUINT32(MF_MT_SAMPLE_SIZE, sampleSize);
     type->SetUINT32(MF_MT_FIXED_SIZE_SAMPLES, TRUE);
     type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
     *typeOut = type;
     return S_OK;
+}
+
+HRESULT CreateNv12Type(UINT32 width, UINT32 height, IMFMediaType** typeOut) {
+    return CreateVideoType(width, height, MFVideoFormat_NV12, width * height * 3 / 2, static_cast<INT32>(width), typeOut);
+}
+
+HRESULT CreateYuy2Type(UINT32 width, UINT32 height, IMFMediaType** typeOut) {
+    return CreateVideoType(width, height, MFVideoFormat_YUY2, width * height * 2, static_cast<INT32>(width * 2), typeOut);
+}
+
+void Nv12ToYuy2(const uint8_t* nv12, uint32_t w, uint32_t h, uint8_t* yuy2) {
+    const uint8_t* yPlane = nv12;
+    const uint8_t* uvPlane = nv12 + static_cast<size_t>(w) * h;
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint8_t* yRow = yPlane + static_cast<size_t>(y) * w;
+        const uint8_t* uvRow = uvPlane + static_cast<size_t>(y / 2) * w;
+        uint8_t* dst = yuy2 + static_cast<size_t>(y) * w * 2;
+        for (uint32_t x = 0; x < w; x += 2) {
+            dst[0] = yRow[x];
+            dst[1] = uvRow[x];
+            dst[2] = yRow[x + 1 < w ? x + 1 : x];
+            dst[3] = uvRow[x + 1 < w ? x + 1 : x];
+            dst += 4;
+        }
+    }
 }
 
 HRESULT ApplyStreamDeviceAttributes(IMFAttributes* attrs) {
@@ -252,6 +283,9 @@ private:
     MF_STREAM_STATE streamState_ = MF_STREAM_STATE_STOPPED;
     LONGLONG sampleTime_ = 0;
     std::vector<uint8_t> scratch_;
+    std::vector<uint8_t> lastNv12_;
+    uint32_t lastW_ = 0;
+    uint32_t lastH_ = 0;
 };
 
 class KsControl final : public IKsControl {
@@ -298,11 +332,15 @@ public:
             attributes_->SetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, L"SpareCam");
             PublishLegacySensorProfile(attributes_);
         }
-        IMFMediaType* types[3] = {};
-        hr = CreateNv12Type(640, 480, &types[0]);
-        if (SUCCEEDED(hr)) hr = CreateNv12Type(1280, 720, &types[1]);
-        if (SUCCEEDED(hr)) hr = CreateNv12Type(1920, 1080, &types[2]);
-        if (SUCCEEDED(hr)) hr = MFCreateStreamDescriptor(0, 3, types, &streamDescriptor_);
+        // NV12 + YUY2 at 720p / 1080p / 360p @ exactly 30/1 — Teams negotiates among these.
+        IMFMediaType* types[6] = {};
+        hr = CreateNv12Type(1280, 720, &types[0]);
+        if (SUCCEEDED(hr)) hr = CreateNv12Type(1920, 1080, &types[1]);
+        if (SUCCEEDED(hr)) hr = CreateNv12Type(640, 360, &types[2]);
+        if (SUCCEEDED(hr)) hr = CreateYuy2Type(1280, 720, &types[3]);
+        if (SUCCEEDED(hr)) hr = CreateYuy2Type(1920, 1080, &types[4]);
+        if (SUCCEEDED(hr)) hr = CreateYuy2Type(640, 360, &types[5]);
+        if (SUCCEEDED(hr)) hr = MFCreateStreamDescriptor(0, 6, types, &streamDescriptor_);
         for (auto* type : types) {
             if (type) type->Release();
         }
@@ -401,6 +439,14 @@ public:
         if (selectedDescriptor) selectedDescriptor->Release();
         if (!selected) return MF_E_INVALIDREQUEST;
 
+        // Create Global\ ring in Frame Server before samples are requested.
+        wchar_t sid[256] = {};
+        if (attributes_) {
+            attributes_->GetString(SpareCamUserSidAttribute(), sid, 256, nullptr);
+        }
+        FrameBufferEnsureServer(sid[0] ? sid : nullptr);
+        SourceLog("IMFMediaSource::Start bus=%ls server=%d", FrameBufferMappedPath(), FrameBufferIsServerOwner() ? 1 : 0);
+
         // Frame Server discovers IMFMediaStream2 through MENewStream / MEUpdatedStream.
         hr = events_->QueueEventParamUnk(
             announcedStream_ ? MEUpdatedStream : MENewStream,
@@ -480,7 +526,7 @@ public:
     }
 
     STDMETHODIMP SetDefaultAllocator(DWORD, IUnknown*) override {
-        // We allocate with MFCreateMemoryBuffer (DoesNotNeedAllocator).
+        // CPU path: MFCreate2DMediaBuffer (DoesNotNeedAllocator). Teams supplies no D3D manager.
         return S_OK;
     }
     STDMETHODIMP GetAllocatorUsage(DWORD streamId, DWORD* inputStreamId, MFSampleAllocatorUsage* usage) override {
@@ -517,6 +563,8 @@ STDMETHODIMP SpareCamStream::GetMediaSource(IMFMediaSource** source) {
 }
 
 HRESULT SpareCamStream::CreateSample(IMFSample** sampleOut, IUnknown* token) {
+    // Never block the pipeline waiting for the publisher — Teams lists the camera then
+    // stays black if RequestSample stalls (research: answer every request immediately).
     IMFMediaTypeHandler* handler = nullptr;
     HRESULT hr = descriptor_->GetMediaTypeHandler(&handler);
     if (FAILED(hr)) return hr;
@@ -524,57 +572,125 @@ HRESULT SpareCamStream::CreateSample(IMFSample** sampleOut, IUnknown* token) {
     hr = handler->GetCurrentMediaType(&type);
     handler->Release();
     if (FAILED(hr)) return hr;
+
     UINT32 width = 1280;
     UINT32 height = 720;
     MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &width, &height);
+    GUID subtype = MFVideoFormat_NV12;
+    type->GetGUID(MF_MT_SUBTYPE, &subtype);
     type->Release();
     if (width == 0 || height == 0 || (width % 2) || (height % 2)) {
         width = 1280;
         height = 720;
     }
-    const DWORD size = width * height * 3 / 2;
-    if (scratch_.size() < kFrameBytes) {
-        scratch_.resize(kFrameBytes);
+    const bool yuy2 = (subtype == MFVideoFormat_YUY2);
+    const DWORD fourcc = yuy2 ? MAKEFOURCC('Y', 'U', 'Y', '2') : MAKEFOURCC('N', 'V', '1', '2');
+    const DWORD size = yuy2 ? (width * height * 2) : (width * height * 3 / 2);
+
+    if (scratch_.size() < kSlotPayloadBytes) {
+        scratch_.resize(kSlotPayloadBytes);
     }
     uint32_t srcW = 0;
     uint32_t srcH = 0;
     uint64_t pts = 0;
-    // Retry: writer may hold the Global mutex during a 720p FlushFileBuffers.
-    HRESULT read = S_FALSE;
-    for (int attempt = 0; attempt < 8; ++attempt) {
-        read = FrameBufferRead(scratch_.data(), static_cast<uint32_t>(scratch_.size()), &srcW, &srcH, &pts);
-        if (read == S_OK && srcW > 0 && srcH > 0) {
-            break;
-        }
-        Sleep(5);
+    HRESULT read = FrameBufferRead(scratch_.data(), static_cast<uint32_t>(scratch_.size()), &srcW, &srcH, &pts);
+    if (read == S_OK && srcW > 0 && srcH > 0) {
+        lastNv12_.resize(static_cast<size_t>(srcW) * srcH * 3 / 2);
+        memcpy(lastNv12_.data(), scratch_.data(), lastNv12_.size());
+        lastW_ = srcW;
+        lastH_ = srcH;
+    } else if (!lastNv12_.empty()) {
+        // Repeat last complete frame.
+        memcpy(scratch_.data(), lastNv12_.data(), lastNv12_.size());
+        srcW = lastW_;
+        srcH = lastH_;
+        read = S_OK;
     }
+
     static LONG s_sampleLog = 0;
     const LONG n = InterlockedIncrement(&s_sampleLog);
     if (n <= 5 || (n % 90) == 0) {
         SourceLog(
-            "CreateSample negotiated=%ux%u read=0x%08lX src=%ux%u path=%ls",
+            "CreateSample negotiated=%ux%u yuy2=%d read=0x%08lX src=%ux%u path=%ls",
             width,
             height,
+            yuy2 ? 1 : 0,
             static_cast<unsigned long>(read),
             srcW,
             srcH,
             FrameBufferMappedPath());
     }
+
     IMFMediaBuffer* buffer = nullptr;
-    hr = MFCreateMemoryBuffer(size, &buffer);
-    if (FAILED(hr)) return hr;
-    BYTE* data = nullptr;
-    DWORD maxLen = 0;
-    hr = buffer->Lock(&data, &maxLen, nullptr);
-    if (SUCCEEDED(hr)) {
-        if (read == S_OK && srcW > 0 && srcH > 0) {
-            ScaleOrCopyNv12(scratch_.data(), srcW, srcH, data, width, height);
-        } else {
-            FillBlackNv12(data, width, height);
-        }
-        buffer->Unlock();
-        buffer->SetCurrentLength(size);
+    hr = MFCreate2DMediaBuffer(width, height, fourcc, FALSE, &buffer);
+    if (FAILED(hr)) {
+        // Older SDKs / fallback.
+        hr = MFCreateMemoryBuffer(size, &buffer);
     }
+    if (FAILED(hr)) return hr;
+
+    BYTE* data = nullptr;
+    LONG pitch = 0;
+    DWORD maxLen = 0;
+    DWORD curLen = 0;
+    IMF2DBuffer* buffer2d = nullptr;
+    if (SUCCEEDED(buffer->QueryInterface(IID_PPV_ARGS(&buffer2d)))) {
+        hr = buffer2d->Lock2D(&data, &pitch);
+        if (SUCCEEDED(hr)) {
+            if (yuy2) {
+                std::vector<uint8_t> nv12(static_cast<size_t>(width) * height * 3 / 2);
+                if (read == S_OK && srcW > 0 && srcH > 0) {
+                    ScaleOrCopyNv12(scratch_.data(), srcW, srcH, nv12.data(), width, height);
+                } else {
+                    FillBlackNv12(nv12.data(), width, height);
+                }
+                // Contiguous YUY2 into 2D buffer row by row if pitch != width*2.
+                std::vector<uint8_t> yuy2Frame(static_cast<size_t>(width) * height * 2);
+                Nv12ToYuy2(nv12.data(), width, height, yuy2Frame.data());
+                for (UINT32 row = 0; row < height; ++row) {
+                    memcpy(data + static_cast<size_t>(row) * pitch, yuy2Frame.data() + static_cast<size_t>(row) * width * 2, width * 2);
+                }
+            } else {
+                std::vector<uint8_t> nv12(static_cast<size_t>(width) * height * 3 / 2);
+                if (read == S_OK && srcW > 0 && srcH > 0) {
+                    ScaleOrCopyNv12(scratch_.data(), srcW, srcH, nv12.data(), width, height);
+                } else {
+                    FillBlackNv12(nv12.data(), width, height);
+                }
+                // NV12: Y plane then UV. Pitch applies to Y rows.
+                for (UINT32 row = 0; row < height; ++row) {
+                    memcpy(data + static_cast<size_t>(row) * pitch, nv12.data() + static_cast<size_t>(row) * width, width);
+                }
+                uint8_t* uvDst = data + static_cast<size_t>(pitch) * height;
+                const uint8_t* uvSrc = nv12.data() + static_cast<size_t>(width) * height;
+                for (UINT32 row = 0; row < height / 2; ++row) {
+                    memcpy(uvDst + static_cast<size_t>(row) * pitch, uvSrc + static_cast<size_t>(row) * width, width);
+                }
+            }
+            buffer2d->Unlock2D();
+        }
+        buffer2d->Release();
+    } else {
+        hr = buffer->Lock(&data, &maxLen, &curLen);
+        if (SUCCEEDED(hr)) {
+            if (yuy2) {
+                std::vector<uint8_t> nv12(static_cast<size_t>(width) * height * 3 / 2);
+                if (read == S_OK && srcW > 0 && srcH > 0) {
+                    ScaleOrCopyNv12(scratch_.data(), srcW, srcH, nv12.data(), width, height);
+                } else {
+                    FillBlackNv12(nv12.data(), width, height);
+                }
+                Nv12ToYuy2(nv12.data(), width, height, data);
+            } else if (read == S_OK && srcW > 0 && srcH > 0) {
+                ScaleOrCopyNv12(scratch_.data(), srcW, srcH, data, width, height);
+            } else {
+                FillBlackNv12(data, width, height);
+            }
+            buffer->Unlock();
+            buffer->SetCurrentLength(size);
+        }
+    }
+
     IMFSample* sample = nullptr;
     if (SUCCEEDED(hr)) hr = MFCreateSample(&sample);
     if (SUCCEEDED(hr)) hr = sample->AddBuffer(buffer);
@@ -583,10 +699,13 @@ HRESULT SpareCamStream::CreateSample(IMFSample** sampleOut, IUnknown* token) {
         if (sample) sample->Release();
         return hr;
     }
-    const LONGLONG duration = 333333;
-    sample->SetSampleTime(sampleTime_);
+
+    const LONGLONG duration = 333333; // 30 fps
+    const LONGLONG now = MFGetSystemTime();
+    sample->SetSampleTime(now);
     sample->SetSampleDuration(duration);
-    sampleTime_ += duration;
+    sampleTime_ = now + duration;
+    sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE);
     if (token) {
         sample->SetUnknown(MFSampleExtension_Token, token);
     }
