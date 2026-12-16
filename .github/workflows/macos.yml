@@ -23,4 +23,19 @@ jobs:
         run: |
           xcodebuild -project macos/SpareCam.xcodeproj -scheme SpareCam \
             -destination 'platform=macOS' \
+            -derivedDataPath macos/build/DerivedData \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- build
+      - name: Package unsigned .app and .dmg
+        run: |
+          APP=$(find macos/build/DerivedData/Build/Products -name 'SpareCam.app' -type d | head -1)
+          test -n "$APP"
+          mkdir -p macos/build/release
+          ditto "$APP" macos/build/release/SpareCam.app
+          ./macos/scripts/make-dmg.sh 0.1.6 "$PWD/macos/build/release/SpareCam.app"
+          ls -la macos/build/release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpareCam-macos-0.1.6
+          path: |
+            macos/build/release/SpareCam-macos-0.1.6.dmg
+            macos/build/release/SpareCam.app
