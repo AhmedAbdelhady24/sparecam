@@ -167,9 +167,9 @@ public partial class MainWindow : Window
         BufferMode.SelectedItem = _control.Buffer;
         Rotation.SelectedItem = _control.Rotation.ToString();
         AspectModeBox.SelectedItem = AspectSettings.Label(AspectSettings.Load());
-        ZoomLabel.Text = "Zoom " + _control.Zoom.ToString("0.0");
-        EvLabel.Text = "Exposure " + _control.Ev.ToString("0.0");
-        QualityLabel.Text = "JPEG quality " + _control.JpegQuality;
+        ZoomLabel.Text = _control.Zoom.ToString("0.0");
+        EvLabel.Text = _control.Ev.ToString("0.0");
+        QualityLabel.Text = _control.JpegQuality.ToString();
         _applying = false;
     }
 
@@ -301,9 +301,9 @@ public partial class MainWindow : Window
     {
         if (_applying || !IsLoaded) return;
         ReadControls();
-        ZoomLabel.Text = "Zoom " + _control.Zoom.ToString("0.0");
-        EvLabel.Text = "Exposure " + _control.Ev.ToString("0.0");
-        QualityLabel.Text = "JPEG quality " + _control.JpegQuality;
+        ZoomLabel.Text = _control.Zoom.ToString("0.0");
+        EvLabel.Text = _control.Ev.ToString("0.0");
+        QualityLabel.Text = _control.JpegQuality.ToString();
         PushControl();
     }
 

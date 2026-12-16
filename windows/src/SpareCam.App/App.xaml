@@ -12,6 +12,13 @@
         <SolidColorBrush x:Key="GhostFill" Color="#FF262626" />
         <SolidColorBrush x:Key="RaisedFill" Color="#FF333333" />
         <SolidColorBrush x:Key="Field" Color="#FF181818" />
+        <SolidColorBrush x:Key="FieldHover" Color="#FF222222" />
+        <SolidColorBrush x:Key="FieldPressed" Color="#FF2A2A2A" />
         <SolidColorBrush x:Key="Stroke" Color="#FF3D3D3D" />
+        <SolidColorBrush x:Key="StrokeFocus" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="Track" Color="#FF2E2E2E" />
+        <SolidColorBrush x:Key="TrackFill" Color="#FFFFFFFF" />
+        <SolidColorBrush x:Key="SwitchOff" Color="#FF3A3A3A" />
+        <SolidColorBrush x:Key="PopupBg" Color="#FF1A1A1A" />
     </Application.Resources>
 </Application>

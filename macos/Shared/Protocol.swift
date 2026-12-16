@@ -69,10 +69,8 @@ struct ControlState: Equatable {
     var buffer = "latest"
     var mirror = false
 
-    /// Front camera starts mirrored like a selfie; back camera starts unmirrored.
-    static func defaultMirror(for facing: String) -> Bool {
-        facing.lowercased() == "front"
-    }
+    /// Front starts mirrored; back starts off.
+    static func defaultMirror(for facing: String) -> Bool { facing == "front" }
 
     mutating func applyPreset() {
         switch preset {
