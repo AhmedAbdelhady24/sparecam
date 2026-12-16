@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Adaptive-icon foreground: mark only, transparent canvas. Safe zone kept inward. -->
+  <ellipse cx="512" cy="820" rx="210" ry="36" fill="#0A0A0A" opacity="0.45"/>
+
+  <path fill="#FFFFFF"
+        d="M392 780 L512 430 L632 780 L582 780 L512 560 L442 780 Z"/>
+  <path fill="#141414"
+        d="M478 700 L512 600 L546 700 Z"/>
+
+  <g transform="translate(512 500) rotate(-8) translate(-512 -500)">
+    <rect x="378" y="268" width="28" height="420" rx="18" fill="#0A0A0A"/>
+    <rect x="390" y="260" width="244" height="420" rx="42" fill="#FFFFFF"/>
+    <rect x="472" y="292" width="80" height="18" rx="9" fill="#141414"/>
+    <circle cx="512" cy="430" r="78" fill="#3D3D3D"/>
+    <circle cx="512" cy="430" r="62" fill="#0A0A0A"/>
+    <circle cx="512" cy="430" r="34" fill="#1C1C1C"/>
+    <circle cx="538" cy="408" r="14" fill="#FFFFFF"/>
+  </g>
+
+  <g fill="none" stroke="#FFFFFF" stroke-width="22" stroke-linecap="round">
+    <path d="M640 300 A90 90 0 0 1 710 390"/>
+    <path d="M668 262 A140 140 0 0 1 768 410"/>
+  </g>
+</svg>
