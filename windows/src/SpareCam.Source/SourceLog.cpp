@@ -44,13 +44,18 @@ bool OpenLog() {
     sa.bInheritHandle = FALSE;
     g_log = CreateFileW(
         path.c_str(),
-        FILE_APPEND_DATA | FILE_WRITE_ATTRIBUTES,
+        GENERIC_WRITE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         &sa,
         OPEN_ALWAYS,
         FILE_ATTRIBUTE_NORMAL,
         nullptr);
-    return g_log != INVALID_HANDLE_VALUE;
+    if (g_log == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    // Append: seek end after open.
+    SetFilePointer(g_log, 0, nullptr, FILE_END);
+    return true;
 }
 
 void WriteLine(const char* line) {

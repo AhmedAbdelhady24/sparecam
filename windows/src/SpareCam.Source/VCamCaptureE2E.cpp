@@ -1,7 +1,9 @@
-// Installed-setup end-to-end through the virtual-camera device path Teams uses:
-// MFEnumDeviceSources → symbolic-link activate → SourceReader samples.
-// Also require ProgramData\SpareCam\source.log evidence that CreateSample ran in
-// session 0 (Frame Server / Local Service), not only in this process.
+// Real Teams-shaped path:
+//   Process A (publisher): Load DLL, Start virtual camera, WriteFrame loop.
+//   Process B (consumer): NO LoadLibrary of SpareCam.Source.dll — only
+//   MFEnumDeviceSources + MFCreateDeviceSource(symbolic link) + SourceReader.
+// Frame Server must then load the DLL into svchost (session 0). We require
+// ProgramData\SpareCam\source.log CreateSample lines with session=0.
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -32,11 +34,6 @@ constexpr int kHeight = 720;
 constexpr int kNv12Bytes = kWidth * kHeight * 3 / 2;
 constexpr uint8_t kBrightY = 0xC8;
 
-struct PublishState {
-    WriteFn write = nullptr;
-    volatile LONG stop = 0;
-};
-
 void Fail(const char* stage, HRESULT hr) {
     printf("FAIL %s hr=0x%08lX\n", stage, static_cast<unsigned long>(hr));
 }
@@ -64,16 +61,27 @@ double MeanLuma(const uint8_t* nv12, uint32_t width, uint32_t height, uint32_t b
     return static_cast<double>(sum) / static_cast<double>(yBytes);
 }
 
-DWORD WINAPI PublishThread(LPVOID param) {
-    auto* state = static_cast<PublishState*>(param);
-    const auto bright = MakeBrightFrame();
-    int i = 0;
-    while (InterlockedCompareExchange(&state->stop, 0, 0) == 0) {
-        state->write(kWidth, kHeight, bright.data(), static_cast<int>(bright.size()), 2000 + i);
-        ++i;
-        Sleep(33);
+bool HasArg(int argc, wchar_t** argv, const wchar_t* flag) {
+    for (int i = 1; i < argc; ++i) {
+        if (wcscmp(argv[i], flag) == 0) {
+            return true;
+        }
     }
-    return 0;
+    return false;
+}
+
+const wchar_t* DllArg(int argc, wchar_t** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i][0] == L'-') {
+            continue;
+        }
+        return argv[i];
+    }
+    return L"C:\\Program Files\\SpareCam\\SpareCam.Source.dll";
+}
+
+void EnsureLogDir() {
+    CreateDirectoryW(L"C:\\ProgramData\\SpareCam", nullptr);
 }
 
 bool NameLooksLikeSpareCam(IMFActivate* activate) {
@@ -88,11 +96,8 @@ bool NameLooksLikeSpareCam(IMFActivate* activate) {
     return match;
 }
 
-HRESULT OpenSpareCamSource(IMFMediaSource** sourceOut, std::wstring* symlinkOut) {
+HRESULT OpenSpareCamBySymlink(IMFMediaSource** sourceOut) {
     *sourceOut = nullptr;
-    if (symlinkOut) {
-        symlinkOut->clear();
-    }
     IMFAttributes* attrs = nullptr;
     HRESULT hr = MFCreateAttributes(&attrs, 1);
     if (FAILED(hr)) return hr;
@@ -113,45 +118,31 @@ HRESULT OpenSpareCamSource(IMFMediaSource** sourceOut, std::wstring* symlinkOut)
         if (!NameLooksLikeSpareCam(devices[i])) {
             continue;
         }
-
         WCHAR* symlink = nullptr;
         UINT32 symlinkLen = 0;
-        if (SUCCEEDED(devices[i]->GetAllocatedString(
-                MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-                &symlink,
-                &symlinkLen)) &&
-            symlink) {
-            printf("symbolic_link: %ls\n", symlink);
-            if (symlinkOut) {
-                *symlinkOut = symlink;
-            }
-
-            // Activate the same way Camera/Teams do: by device symbolic link.
-            IMFAttributes* bind = nullptr;
-            if (SUCCEEDED(MFCreateAttributes(&bind, 2))) {
-                bind->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
-                bind->SetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, symlink);
-                IMFMediaSource* linked = nullptr;
-                openHr = MFCreateDeviceSource(bind, &linked);
-                printf("MFCreateDeviceSource(symlink) -> 0x%08lX\n", static_cast<unsigned long>(openHr));
-                bind->Release();
-                if (SUCCEEDED(openHr) && linked) {
-                    *sourceOut = linked;
-                    CoTaskMemFree(symlink);
-                    break;
-                }
-            }
-            CoTaskMemFree(symlink);
+        hr = devices[i]->GetAllocatedString(
+            MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
+            &symlink,
+            &symlinkLen);
+        if (FAILED(hr) || !symlink) {
+            continue;
         }
-
-        // Fallback: ActivateObject on the enumerated activate.
-        IMFMediaSource* source = nullptr;
-        openHr = devices[i]->ActivateObject(IID_PPV_ARGS(&source));
-        printf("ActivateObject(SpareCam) -> 0x%08lX\n", static_cast<unsigned long>(openHr));
-        if (SUCCEEDED(openHr)) {
-            *sourceOut = source;
-            break;
+        printf("symbolic_link: %ls\n", symlink);
+        IMFAttributes* bind = nullptr;
+        if (SUCCEEDED(MFCreateAttributes(&bind, 2))) {
+            bind->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+            bind->SetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, symlink);
+            IMFMediaSource* linked = nullptr;
+            openHr = MFCreateDeviceSource(bind, &linked);
+            printf("MFCreateDeviceSource(symlink) -> 0x%08lX\n", static_cast<unsigned long>(openHr));
+            bind->Release();
+            if (SUCCEEDED(openHr) && linked) {
+                *sourceOut = linked;
+                CoTaskMemFree(symlink);
+                break;
+            }
         }
+        CoTaskMemFree(symlink);
     }
     for (UINT32 i = 0; i < count; ++i) {
         devices[i]->Release();
@@ -163,15 +154,11 @@ HRESULT OpenSpareCamSource(IMFMediaSource** sourceOut, std::wstring* symlinkOut)
 HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
     *meanOut = 0;
     *samplesOut = 0;
-    std::wstring symlink;
     IMFMediaSource* source = nullptr;
-    HRESULT hr = OpenSpareCamSource(&source, &symlink);
+    HRESULT hr = OpenSpareCamBySymlink(&source);
     if (FAILED(hr)) {
-        Fail("OpenSpareCamSource", hr);
+        Fail("OpenSpareCamBySymlink", hr);
         return hr;
-    }
-    if (symlink.empty()) {
-        printf("WARN no symbolic link attribute on SpareCam activate\n");
     }
 
     IMFSourceReader* reader = nullptr;
@@ -182,7 +169,6 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
         return hr;
     }
 
-    // Prefer 720p then 1080p — Teams often negotiates one of these.
     const UINT32 sizes[][2] = {{1280, 720}, {1920, 1080}, {640, 480}};
     bool typed = false;
     for (const auto& wh : sizes) {
@@ -201,7 +187,6 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
             typed = true;
             break;
         }
-        printf("SetCurrentMediaType NV12 %ux%u -> 0x%08lX\n", wh[0], wh[1], static_cast<unsigned long>(hr));
     }
     if (!typed) {
         Fail("SetCurrentMediaType(NV12)", hr);
@@ -211,7 +196,7 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
 
     double bestMean = 0;
     int got = 0;
-    for (int attempt = 0; attempt < 120; ++attempt) {
+    for (int attempt = 0; attempt < 150; ++attempt) {
         DWORD streamIndex = 0;
         DWORD flags = 0;
         LONGLONG timestamp = 0;
@@ -261,7 +246,6 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
         }
         Sleep(33);
     }
-
     reader->Release();
     *meanOut = bestMean;
     *samplesOut = got;
@@ -274,19 +258,10 @@ HRESULT CaptureNonBlack(double* meanOut, int* samplesOut) {
     return S_OK;
 }
 
-void TruncateSourceLog() {
-    CreateDirectoryW(L"C:\\ProgramData\\SpareCam", nullptr);
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, L"C:\\ProgramData\\SpareCam\\source.log", L"wb") == 0 && f) {
-        fclose(f);
-    }
-}
-
 bool SourceLogHasFrameServerRead() {
-    // Frame Server runs CreateSample in session 0 as Local Service.
     FILE* f = nullptr;
     if (_wfopen_s(&f, L"C:\\ProgramData\\SpareCam\\source.log", L"rb") != 0 || !f) {
-        printf("FAIL source.log missing — Frame Server / app never logged\n");
+        printf("FAIL source.log missing\n");
         return false;
     }
     fseek(f, 0, SEEK_END);
@@ -307,33 +282,20 @@ bool SourceLogHasFrameServerRead() {
     const size_t n = fread(data.data(), 1, data.size(), f);
     fclose(f);
     data.resize(n);
+    printf("--- source.log tail ---\n");
+    const size_t tail = n > 1500 ? n - 1500 : 0;
+    fwrite(data.data() + tail, 1, n - tail, stdout);
+    printf("\n--- end source.log ---\n");
 
     const bool hasSession0 = data.find("session=0 ") != std::string::npos;
     const bool hasCreateSampleOk =
         data.find("CreateSample") != std::string::npos &&
         data.find("read=0x00000000") != std::string::npos;
-    const bool hasLocalService =
-        data.find("LOCAL SERVICE") != std::string::npos ||
-        data.find("LocalService") != std::string::npos ||
-        data.find("user=SERVICE") != std::string::npos;
-
-    printf(
-        "source.log evidence session0=%d createSampleOk=%d localServiceUser=%d bytes=%zu\n",
-        hasSession0 ? 1 : 0,
-        hasCreateSampleOk ? 1 : 0,
-        hasLocalService ? 1 : 0,
-        n);
-
-    // Session 0 CreateSample with a successful frame read is the Frame Server path.
-    if (!hasSession0 || !hasCreateSampleOk) {
-        printf("FAIL no Frame Server CreateSample evidence in source.log\n");
-        return false;
-    }
-    return true;
+    printf("source.log evidence session0=%d createSampleOk=%d\n", hasSession0 ? 1 : 0, hasCreateSampleOk ? 1 : 0);
+    return hasSession0 && hasCreateSampleOk;
 }
 
 bool DllLoadedInSvchost() {
-    // tasklist /m lists processes that loaded the module (needs admin for services).
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
@@ -343,7 +305,6 @@ bool DllLoadedInSvchost() {
         return false;
     }
     SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
-
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -358,7 +319,6 @@ bool DllLoadedInSvchost() {
     }
     CloseHandle(writePipe);
     WaitForSingleObject(pi.hProcess, 10000);
-
     std::string out;
     char buf[512];
     DWORD got = 0;
@@ -368,21 +328,53 @@ bool DllLoadedInSvchost() {
     CloseHandle(readPipe);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-
     printf("tasklist /m SpareCam.Source.dll:\n%s\n", out.c_str());
-    const bool svchost = out.find("svchost.exe") != std::string::npos ||
-                         out.find("Svchost.exe") != std::string::npos;
-    if (!svchost) {
-        printf("WARN SpareCam.Source.dll not listed under svchost (may need elevation for tasklist)\n");
-    }
-    return svchost;
-}
+    return out.find("svchost.exe") != std::string::npos || out.find("Svchost.exe") != std::string::npos;
 }
 
-int wmain(int argc, wchar_t** argv) {
-    const wchar_t* dllPath = argc > 1 ? argv[1] : L"C:\\Program Files\\SpareCam\\SpareCam.Source.dll";
-    printf("VCamCaptureE2E dll=%ls\n", dllPath);
-    printf("elevated_token_hint: run this both elevated and as a normal user\n");
+int RunConsumeOnly() {
+    printf("VCamCaptureE2E mode=consume-only (no SpareCam.Source LoadLibrary)\n");
+    EnsureLogDir();
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr)) {
+        Fail("CoInitializeEx", hr);
+        return 2;
+    }
+    hr = MFStartup(MF_VERSION);
+    if (FAILED(hr)) {
+        Fail("MFStartup", hr);
+        CoUninitialize();
+        return 2;
+    }
+
+    double mean = 0;
+    int samples = 0;
+    hr = CaptureNonBlack(&mean, &samples);
+    printf("consume capture meanY=%.1f samples=%d hr=0x%08lX\n", mean, samples, static_cast<unsigned long>(hr));
+    Sleep(300);
+    const bool fsLog = SourceLogHasFrameServerRead();
+    const bool fsDll = DllLoadedInSvchost();
+    printf("frame_server_log=%d frame_server_dll=%d\n", fsLog ? 1 : 0, fsDll ? 1 : 0);
+
+    MFShutdown();
+    CoUninitialize();
+
+    if (FAILED(hr)) {
+        Fail("CaptureNonBlack", hr);
+        return 7;
+    }
+    if (!fsLog) {
+        printf("FAIL consume-only saw frames but no session-0 CreateSample in source.log\n");
+        return 9;
+    }
+    printf("OK consume-only Frame Server path meanY=%.1f samples=%d svchost=%d\n", mean, samples, fsDll ? 1 : 0);
+    return 0;
+}
+
+int RunPublish(const wchar_t* dllPath, const wchar_t* readyPath, const wchar_t* stopPath) {
+    printf("VCamCaptureE2E mode=publish dll=%ls\n", dllPath);
+    EnsureLogDir();
+    DeleteFileW(L"C:\\ProgramData\\SpareCam\\source.log");
 
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr)) {
@@ -420,18 +412,12 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
 
-    const int elevated = isElevated ? isElevated() : -1;
-    printf("SpareCam_IsElevated -> %d\n", elevated);
-    TruncateSourceLog();
-
+    printf("SpareCam_IsElevated -> %d\n", isElevated ? isElevated() : -1);
     if (registerServer) {
-        const int reg = registerServer();
-        printf("SpareCam_Register -> 0x%08X\n", reg);
+        printf("SpareCam_Register -> 0x%08X\n", registerServer());
     }
-
     const int created = createBuffer();
-    const wchar_t* path = bufferPath ? bufferPath() : L"";
-    printf("CreateFrameBuffer -> 0x%08X path=%ls\n", created, path ? path : L"");
+    printf("CreateFrameBuffer -> 0x%08X path=%ls\n", created, bufferPath ? bufferPath() : L"");
     if (created != 0) {
         Fail("CreateFrameBuffer", created);
         FreeLibrary(module);
@@ -441,55 +427,163 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     const int started = startCamera();
-    const wchar_t* stage = startStage();
-    printf("StartVirtualCamera -> 0x%08X stage=%ls\n", started, stage ? stage : L"");
+    printf("StartVirtualCamera -> 0x%08X stage=%ls\n", started, startStage());
     if (started != 0) {
         Fail("StartVirtualCamera", started);
         stopCamera();
         FreeLibrary(module);
         MFShutdown();
         CoUninitialize();
-        if (elevated == 1 && started == static_cast<int>(0x80004002L)) {
-            printf("NOTE elevated Start E_NOINTERFACE — expected; unelevated E2E must still pass\n");
+        if (isElevated && isElevated() == 1 && started == static_cast<int>(0x80004002L)) {
             return 10;
         }
         return 6;
     }
     printf("OK Start\n");
 
-    PublishState pub{};
-    pub.write = writeFrame;
-    HANDLE publisher = CreateThread(nullptr, 0, PublishThread, &pub, 0, nullptr);
-
-    double mean = 0;
-    int samples = 0;
-    hr = CaptureNonBlack(&mean, &samples);
-    printf("capture meanY=%.1f samples=%d hr=0x%08lX\n", mean, samples, static_cast<unsigned long>(hr));
-
-    // Give Frame Server a moment to log CreateSample, then prove session-0 path.
-    Sleep(500);
-    const bool fsLog = SourceLogHasFrameServerRead();
-    const bool fsDll = DllLoadedInSvchost();
-    printf("frame_server_log=%d frame_server_dll=%d\n", fsLog ? 1 : 0, fsDll ? 1 : 0);
-
-    InterlockedExchange(&pub.stop, 1);
-    if (publisher) {
-        WaitForSingleObject(publisher, 5000);
-        CloseHandle(publisher);
+    // Signal consumer that the virtual camera is live.
+    HANDLE ready = CreateFileW(readyPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (ready != INVALID_HANDLE_VALUE) {
+        DWORD w = 0;
+        WriteFile(ready, "ready", 5, &w, nullptr);
+        CloseHandle(ready);
     }
+
+    const auto bright = MakeBrightFrame();
+    int i = 0;
+    while (GetFileAttributesW(stopPath) == INVALID_FILE_ATTRIBUTES) {
+        writeFrame(kWidth, kHeight, bright.data(), static_cast<int>(bright.size()), 3000 + i);
+        ++i;
+        Sleep(33);
+        if (i > 900) {
+            break; // ~30s safety
+        }
+    }
+
     stopCamera();
     FreeLibrary(module);
     MFShutdown();
     CoUninitialize();
-
-    if (FAILED(hr)) {
-        Fail("CaptureNonBlack", hr);
-        return 7;
-    }
-    if (!fsLog) {
-        // Non-black samples alone are not enough — they may come from in-process Activate.
-        return 9;
-    }
-    printf("OK installed MF capture via device symlink + Frame Server log meanY=%.1f samples=%d\n", mean, samples);
+    printf("OK publish stopped after %d frames\n", i);
     return 0;
+}
+
+int RunOrchestrator(const wchar_t* selfPath, const wchar_t* dllPath) {
+    printf("VCamCaptureE2E mode=orchestrate dll=%ls\n", dllPath);
+    EnsureLogDir();
+    const wchar_t* readyPath = L"C:\\ProgramData\\SpareCam\\e2e.ready";
+    const wchar_t* stopPath = L"C:\\ProgramData\\SpareCam\\e2e.stop";
+    DeleteFileW(readyPath);
+    DeleteFileW(stopPath);
+    DeleteFileW(L"C:\\ProgramData\\SpareCam\\source.log");
+
+    wchar_t publishCmd[1024];
+    _snwprintf_s(
+        publishCmd,
+        _TRUNCATE,
+        L"\"%s\" \"%s\" --publish --ready \"%s\" --stop \"%s\"",
+        selfPath,
+        dllPath,
+        readyPath,
+        stopPath);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmd(publishCmd, publishCmd + wcslen(publishCmd) + 1);
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        printf("FAIL CreateProcess(publish) err=%lu\n", GetLastError());
+        return 2;
+    }
+
+    // Wait until publisher signals Start OK.
+    bool ready = false;
+    for (int i = 0; i < 200; ++i) {
+        if (GetFileAttributesW(readyPath) != INVALID_FILE_ATTRIBUTES) {
+            ready = true;
+            break;
+        }
+        DWORD code = STILL_ACTIVE;
+        GetExitCodeProcess(pi.hProcess, &code);
+        if (code != STILL_ACTIVE) {
+            printf("FAIL publisher exited early code=%lu\n", code);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return static_cast<int>(code == 0 ? 2 : code);
+        }
+        Sleep(50);
+    }
+    if (!ready) {
+        printf("FAIL publisher never signaled ready\n");
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return 2;
+    }
+    printf("OK publisher ready — starting consume-only child\n");
+
+    wchar_t consumeCmd[1024];
+    _snwprintf_s(consumeCmd, _TRUNCATE, L"\"%s\" --consume-only", selfPath);
+    STARTUPINFOW si2{};
+    si2.cb = sizeof(si2);
+    PROCESS_INFORMATION pi2{};
+    std::vector<wchar_t> cmd2(consumeCmd, consumeCmd + wcslen(consumeCmd) + 1);
+    if (!CreateProcessW(nullptr, cmd2.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si2, &pi2)) {
+        printf("FAIL CreateProcess(consume) err=%lu\n", GetLastError());
+        HANDLE stop = CreateFileW(stopPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (stop != INVALID_HANDLE_VALUE) CloseHandle(stop);
+        WaitForSingleObject(pi.hProcess, 10000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return 2;
+    }
+
+    WaitForSingleObject(pi2.hProcess, 60000);
+    DWORD consumeCode = 1;
+    GetExitCodeProcess(pi2.hProcess, &consumeCode);
+    CloseHandle(pi2.hThread);
+    CloseHandle(pi2.hProcess);
+    printf("consume-only exit=%lu\n", consumeCode);
+
+    HANDLE stop = CreateFileW(stopPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stop != INVALID_HANDLE_VALUE) {
+        CloseHandle(stop);
+    }
+    WaitForSingleObject(pi.hProcess, 15000);
+    DWORD publishCode = 1;
+    GetExitCodeProcess(pi.hProcess, &publishCode);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    printf("publish exit=%lu\n", publishCode);
+
+    if (consumeCode != 0) {
+        return static_cast<int>(consumeCode);
+    }
+    printf("OK orchestrated Frame Server E2E\n");
+    return 0;
+}
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (HasArg(argc, argv, L"--consume-only")) {
+        return RunConsumeOnly();
+    }
+
+    wchar_t selfPath[MAX_PATH];
+    if (!GetModuleFileNameW(nullptr, selfPath, MAX_PATH)) {
+        return 2;
+    }
+    const wchar_t* dllPath = DllArg(argc, argv);
+
+    if (HasArg(argc, argv, L"--publish")) {
+        const wchar_t* ready = L"C:\\ProgramData\\SpareCam\\e2e.ready";
+        const wchar_t* stop = L"C:\\ProgramData\\SpareCam\\e2e.stop";
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (wcscmp(argv[i], L"--ready") == 0) ready = argv[i + 1];
+            if (wcscmp(argv[i], L"--stop") == 0) stop = argv[i + 1];
+        }
+        return RunPublish(dllPath, ready, stop);
+    }
+
+    return RunOrchestrator(selfPath, dllPath);
 }
