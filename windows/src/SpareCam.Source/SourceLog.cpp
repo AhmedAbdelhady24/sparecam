@@ -1,10 +1,10 @@
 #include "SourceLog.h"
 
+#include <windows.h>
 #include <sddl.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <string>
-#include <windows.h>
 
 namespace {
 HANDLE g_log = INVALID_HANDLE_VALUE;
