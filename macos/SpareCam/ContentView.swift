@@ -121,7 +121,6 @@ private struct ChromeToggle: View {
     let title: String
     @Binding var isOn: Bool
     @State private var hovering = false
-    @State private var pressed = false
 
     var body: some View {
         Button {
@@ -142,20 +141,14 @@ private struct ChromeToggle: View {
                     Circle()
                         .fill(isOn ? Chrome.onAccent : Chrome.foam)
                         .padding(3)
-                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                 }
                 .frame(width: 44, height: 26)
-                .opacity(pressed ? 0.78 : hovering ? 0.92 : 1)
+                .opacity(hovering ? 0.92 : 1)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressed = true }
-                .onEnded { _ in pressed = false }
-        )
         .padding(.top, 4)
     }
 }
