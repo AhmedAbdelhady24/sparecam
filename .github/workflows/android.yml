@@ -37,8 +37,8 @@ jobs:
           exit 1
       - name: Name the APK for the release
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk SpareCam-android-0.1.6.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk SpareCam-android-0.1.7.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: SpareCam-android-0.1.6
-          path: SpareCam-android-0.1.6.apk
+          name: SpareCam-android-0.1.7
+          path: SpareCam-android-0.1.7.apk
