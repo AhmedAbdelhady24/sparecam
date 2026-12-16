@@ -38,7 +38,8 @@ public static class VideoPreview
         int width,
         int height,
         long ptsUs,
-        Func<int, int, byte[], int, long, int>? writeFrame = null)
+        Func<int, int, byte[], int, long, int>? writeFrame = null,
+        AspectMode? aspectMode = null)
     {
         // Drop frames while a convert/write is already running — prevents CPU pile-up.
         if (Interlocked.CompareExchange(ref s_publishBusy, 1, 0) != 0)
@@ -47,13 +48,14 @@ public static class VideoPreview
         }
 
         var payload = jpeg;
+        var mode = aspectMode ?? AspectSettings.Load();
         writeFrame ??= NativeCamera.SpareCam_WriteFrame;
         ThreadPool.QueueUserWorkItem(_ =>
         {
             try
             {
                 var (targetW, targetH) = Nv12.TargetSize(width, height);
-                var nv12 = Nv12.FromJpeg(payload, targetW, targetH);
+                var nv12 = Nv12.FromJpeg(payload, targetW, targetH, mode);
                 writeFrame(targetW, targetH, nv12, nv12.Length, ptsUs);
             }
             catch

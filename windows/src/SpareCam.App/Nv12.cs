@@ -6,7 +6,7 @@ namespace SpareCam;
 
 public static class Nv12
 {
-    // Cap virtual-camera publish at 720p — 1080 ImageSharp pixel loops were a clear CPU spike.
+    // Virtual-camera canvas: Teams negotiates among fixed 16:9 types; we publish into 720p/VGA.
     public static (int Width, int Height) TargetSize(int width, int height)
     {
         if (height >= 600 || width >= 1000)
@@ -16,14 +16,94 @@ public static class Nv12
         return (640, 480);
     }
 
-    public static byte[] FromJpeg(byte[] jpeg, int width, int height)
+    /// <summary>
+    /// Layout for mapping a source rectangle into an even-sized output canvas.
+    /// Fit: scaled size ≤ canvas, offsets are destination paste origin, SrcX/SrcY unused (0).
+    /// Fill: ScaledW/H ≥ canvas; SrcX/SrcY is the crop origin in the scaled image; offsets 0.
+    /// </summary>
+    public static AspectLayout ComputeLayout(int srcW, int srcH, int outW, int outH, AspectMode mode)
     {
-        using var image = Image.Load<Rgba32>(jpeg);
-        if (image.Width != width || image.Height != height)
+        if (srcW <= 0 || srcH <= 0 || outW <= 0 || outH <= 0)
         {
-            image.Mutate(context => context.Resize(width, height));
+            return new AspectLayout(0, 0, 0, 0, 0, 0);
         }
 
+        outW &= ~1;
+        outH &= ~1;
+        if (outW < 2 || outH < 2)
+        {
+            return new AspectLayout(0, 0, 0, 0, 0, 0);
+        }
+
+        if (mode == AspectMode.Fill)
+        {
+            var scale = Math.Max((double)outW / srcW, (double)outH / srcH);
+            var scaledW = Math.Max(2, (int)Math.Round(srcW * scale) & ~1);
+            var scaledH = Math.Max(2, (int)Math.Round(srcH * scale) & ~1);
+            // Grow by 2 if rounding made us slightly short of covering.
+            if (scaledW < outW)
+            {
+                scaledW = outW;
+            }
+            if (scaledH < outH)
+            {
+                scaledH = outH;
+            }
+            var srcX = Math.Max(0, (scaledW - outW) / 2) & ~1;
+            var srcY = Math.Max(0, (scaledH - outH) / 2) & ~1;
+            return new AspectLayout(scaledW, scaledH, 0, 0, srcX, srcY);
+        }
+
+        // Fit: contain inside canvas, centre with bars.
+        {
+            var scale = Math.Min((double)outW / srcW, (double)outH / srcH);
+            var scaledW = Math.Max(2, (int)Math.Round(srcW * scale) & ~1);
+            var scaledH = Math.Max(2, (int)Math.Round(srcH * scale) & ~1);
+            if (scaledW > outW)
+            {
+                scaledW = outW;
+            }
+            if (scaledH > outH)
+            {
+                scaledH = outH;
+            }
+            var ox = ((outW - scaledW) / 2) & ~1;
+            var oy = ((outH - scaledH) / 2) & ~1;
+            return new AspectLayout(scaledW, scaledH, ox, oy, 0, 0);
+        }
+    }
+
+    public static byte[] FromJpeg(byte[] jpeg, int width, int height, AspectMode mode = AspectMode.Fit)
+    {
+        width &= ~1;
+        height &= ~1;
+        if (width < 2 || height < 2)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width));
+        }
+
+        using var source = Image.Load<Rgba32>(jpeg);
+        var layout = ComputeLayout(source.Width, source.Height, width, height, mode);
+
+        using var canvas = new Image<Rgba32>(width, height, new Rgba32(0, 0, 0, 255));
+        source.Mutate(ctx => ctx.Resize(layout.ScaledW, layout.ScaledH));
+
+        if (mode == AspectMode.Fill)
+        {
+            var crop = new Rectangle(layout.SrcX, layout.SrcY, width, height);
+            source.Mutate(ctx => ctx.Crop(crop));
+            canvas.Mutate(ctx => ctx.DrawImage(source, new Point(0, 0), 1f));
+        }
+        else
+        {
+            canvas.Mutate(ctx => ctx.DrawImage(source, new Point(layout.OffsetX, layout.OffsetY), 1f));
+        }
+
+        return Encode(canvas, width, height);
+    }
+
+    private static byte[] Encode(Image<Rgba32> image, int width, int height)
+    {
         var nv12 = new byte[width * height * 3 / 2];
         image.ProcessPixelRows(accessor =>
         {
@@ -73,3 +153,11 @@ public static class Nv12
         return (byte)Math.Clamp(c, 0, 255);
     }
 }
+
+public readonly record struct AspectLayout(
+    int ScaledW,
+    int ScaledH,
+    int OffsetX,
+    int OffsetY,
+    int SrcX,
+    int SrcY);

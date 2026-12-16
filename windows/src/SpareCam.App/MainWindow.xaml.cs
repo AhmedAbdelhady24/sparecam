@@ -146,6 +146,8 @@ public partial class MainWindow : Window
         Fps.ItemsSource = new[] { "15", "24", "30" };
         BufferMode.ItemsSource = new[] { "latest", "smooth" };
         Rotation.ItemsSource = new[] { "0", "90", "180", "270" };
+        AspectModeBox.ItemsSource = new[] { AspectSettings.Label(AspectMode.Fit), AspectSettings.Label(AspectMode.Fill) };
+        AspectModeBox.SelectedItem = AspectSettings.Label(AspectSettings.Load());
     }
 
     private void ApplyStateToControls()
@@ -163,10 +165,20 @@ public partial class MainWindow : Window
         Quality.Value = _control.JpegQuality;
         BufferMode.SelectedItem = _control.Buffer;
         Rotation.SelectedItem = _control.Rotation.ToString();
+        AspectModeBox.SelectedItem = AspectSettings.Label(AspectSettings.Load());
         ZoomLabel.Text = "Zoom " + _control.Zoom.ToString("0.0");
         EvLabel.Text = "Exposure " + _control.Ev.ToString("0.0");
         QualityLabel.Text = "JPEG quality " + _control.JpegQuality;
         _applying = false;
+    }
+
+    private void AspectMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_applying || AspectModeBox.SelectedItem is not string label)
+        {
+            return;
+        }
+        AspectSettings.Save(AspectSettings.ParseLabel(label));
     }
 
     private void OnVideo(byte[] jpeg, int width, int height, long ptsUs)

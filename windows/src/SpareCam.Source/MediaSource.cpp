@@ -36,38 +36,70 @@ const GUID kPinNameVideoCapture = {0xFB6C4281, 0x0353, 0x11D1, {0x90, 0x5F, 0x00
 
 long g_locks = 0;
 
+void FillBlackNv12(uint8_t* dst, uint32_t w, uint32_t h);
+
+// Aspect-preserving Fit into dw×dh with black bars (never stretch). Even UV alignment.
 void ScaleOrCopyNv12(const uint8_t* src, uint32_t sw, uint32_t sh, uint8_t* dst, uint32_t dw, uint32_t dh) {
+    if (sw == 0 || sh == 0 || dw == 0 || dh == 0) {
+        return;
+    }
     if (sw == dw && sh == dh) {
         memcpy(dst, src, static_cast<size_t>(dw) * dh * 3 / 2);
         return;
     }
-    if (sw == 0 || sh == 0 || dw == 0 || dh == 0) {
+
+    FillBlackNv12(dst, dw, dh);
+
+    // scale = min(dw/sw, dh/sh); integer via comparing cross-products.
+    uint32_t scaledW = dw;
+    uint32_t scaledH = (sh * dw) / sw;
+    if (scaledH > dh) {
+        scaledH = dh;
+        scaledW = (sw * dh) / sh;
+    }
+    scaledW &= ~1u;
+    scaledH &= ~1u;
+    if (scaledW < 2 || scaledH < 2) {
         return;
     }
-    for (uint32_t y = 0; y < dh; ++y) {
-        const uint32_t sy = y * sh / dh;
-        for (uint32_t x = 0; x < dw; ++x) {
-            const uint32_t sx = x * sw / dw;
-            dst[y * dw + x] = src[sy * sw + sx];
+    if (scaledW > dw) {
+        scaledW = dw & ~1u;
+    }
+    if (scaledH > dh) {
+        scaledH = dh & ~1u;
+    }
+
+    const uint32_t ox = ((dw - scaledW) / 2) & ~1u;
+    const uint32_t oy = ((dh - scaledH) / 2) & ~1u;
+
+    for (uint32_t y = 0; y < scaledH; ++y) {
+        const uint32_t sy = y * sh / scaledH;
+        uint8_t* dstRow = dst + static_cast<size_t>(oy + y) * dw + ox;
+        const uint8_t* srcRow = src + static_cast<size_t>(sy) * sw;
+        for (uint32_t x = 0; x < scaledW; ++x) {
+            dstRow[x] = srcRow[x * sw / scaledW];
         }
     }
+
     const uint8_t* srcUv = src + static_cast<size_t>(sw) * sh;
     uint8_t* dstUv = dst + static_cast<size_t>(dw) * dh;
     const uint32_t scw = sw / 2;
     const uint32_t sch = sh / 2;
-    const uint32_t dcw = dw / 2;
-    const uint32_t dch = dh / 2;
+    const uint32_t dcw = scaledW / 2;
+    const uint32_t dch = scaledH / 2;
     if (scw == 0 || sch == 0 || dcw == 0 || dch == 0) {
         return;
     }
+    const uint32_t uvOx = ox / 2;
+    const uint32_t uvOy = oy / 2;
     for (uint32_t y = 0; y < dch; ++y) {
         const uint32_t sy = y * sch / dch;
+        uint8_t* dstRow = dstUv + (static_cast<size_t>(uvOy + y) * (dw / 2) + uvOx) * 2;
+        const uint8_t* srcRow = srcUv + static_cast<size_t>(sy) * scw * 2;
         for (uint32_t x = 0; x < dcw; ++x) {
             const uint32_t sx = x * scw / dcw;
-            const size_t s = (static_cast<size_t>(sy) * scw + sx) * 2;
-            const size_t d = (static_cast<size_t>(y) * dcw + x) * 2;
-            dstUv[d] = srcUv[s];
-            dstUv[d + 1] = srcUv[s + 1];
+            dstRow[x * 2] = srcRow[sx * 2];
+            dstRow[x * 2 + 1] = srcRow[sx * 2 + 1];
         }
     }
 }

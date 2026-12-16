@@ -29,6 +29,7 @@ public class VideoPreviewTests
     {
         Assert.Equal((1280, 720), Nv12.TargetSize(1920, 1080));
         Assert.Equal((1280, 720), Nv12.TargetSize(1280, 720));
+        Assert.Equal((1280, 720), Nv12.TargetSize(1080, 1920)); // portrait still publishes into 16:9 canvas
         Assert.Equal((640, 480), Nv12.TargetSize(640, 480));
     }
 
