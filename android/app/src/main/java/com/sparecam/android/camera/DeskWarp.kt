@@ -3,15 +3,7 @@ package com.sparecam.android.camera
 import kotlin.math.abs
 import kotlin.math.min
 
-/**
- * Desk View crop + perspective warp helpers.
- *
- * Corners are normalized 0–1 in TL→TR→BR→BL order. The warp maps the source
- * quad onto the full output frame (same encode size), then rotates 180°.
- *
- * [warpNv21] is the CPU reference (tests + GL fallback). Production frames
- * go through [DeskWarpGles] (GLES by default).
- */
+/** Desk View warp: corners 0–1 TL→TR→BR→BL → fill frame, then 180°. CPU path for tests/GL fallback. */
 object DeskWarp {
     data class Point(val x: Double, val y: Double)
 
@@ -39,7 +31,7 @@ object DeskWarp {
                 abs(x3 - 0.0) <= epsilon && abs(y3 - 1.0) <= epsilon
     }
 
-    /** 3×3 row-major homography H such that src = H * dst (homogeneous). */
+    /** Row-major H: src = H * dst. */
     fun destToSrcHomography(
         corners: Corners,
         width: Int,
@@ -65,10 +57,7 @@ object DeskWarp {
         return Point((h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w)
     }
 
-    /**
-     * Perspective-warp [nv21] so [corners] fills the frame, then rotate 180°.
-     * Output size matches input so JPEG bandwidth stays unchanged.
-     */
+    /** Warp so [corners] fills the frame, then rotate 180°. Same encode size. */
     fun warpNv21(nv21: ByteArray, width: Int, height: Int, corners: Corners): Yuv.Rotated {
         require(nv21.size >= width * height * 3 / 2)
         val warped = if (corners.isIdentity()) {
@@ -168,10 +157,7 @@ object DeskWarp {
         return value.toInt()
     }
 
-    /**
-     * Solve H (3×3, h22=1) mapping dst[i] → src[i] for four correspondences.
-     * Uses Direct Linear Transform + Gaussian elimination.
-     */
+    /** DLT + Gauss: H (h22=1) mapping dst[i] → src[i]. */
     fun homographyFromCorrespondences(dst: Array<Point>, src: Array<Point>): DoubleArray {
         require(dst.size == 4 && src.size == 4)
         val a = Array(8) { DoubleArray(8) }
