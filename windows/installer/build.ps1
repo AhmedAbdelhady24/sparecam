@@ -49,7 +49,7 @@ Write-Host "Compiling installer with $iscc ..."
 & $iscc "/DSourceDir=$outInstall" $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
 
-$setup = Join-Path $RepoRoot "SpareCam-windows-0.1.6-setup.exe"
+$setup = Join-Path $RepoRoot "SpareCam-windows-0.1.7-setup.exe"
 if (-not (Test-Path $setup)) { throw "Installer not produced at $setup" }
 Write-Host "Installer ready: $setup"
 Get-Item $setup | Format-List FullName, Length, LastWriteTime

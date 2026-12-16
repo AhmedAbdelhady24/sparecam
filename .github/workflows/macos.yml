@@ -31,11 +31,11 @@ jobs:
           test -n "$APP"
           mkdir -p macos/build/release
           ditto "$APP" macos/build/release/SpareCam.app
-          ./macos/scripts/make-dmg.sh 0.1.6 "$PWD/macos/build/release/SpareCam.app"
+          ./macos/scripts/make-dmg.sh 0.1.7 "$PWD/macos/build/release/SpareCam.app"
           ls -la macos/build/release/
       - uses: actions/upload-artifact@v4
         with:
-          name: SpareCam-macos-0.1.6
+          name: SpareCam-macos-0.1.7
           path: |
-            macos/build/release/SpareCam-macos-0.1.6.dmg
+            macos/build/release/SpareCam-macos-0.1.7.dmg
             macos/build/release/SpareCam.app
