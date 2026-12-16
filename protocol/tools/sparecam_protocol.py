@@ -79,6 +79,17 @@ def encode_control(
     buffer: str,
     rotation: int = 0,
     mirror: bool = False,
+    desk_view: bool = False,
+    desk_preset: str = "custom",
+    desk_x0: float = 0.0,
+    desk_y0: float = 0.0,
+    desk_x1: float = 1.0,
+    desk_y1: float = 0.0,
+    desk_x2: float = 1.0,
+    desk_y2: float = 1.0,
+    desk_x3: float = 0.0,
+    desk_y3: float = 1.0,
+    desk_fallback: bool = False,
 ) -> bytes:
     payload = _obj(
         [
@@ -97,6 +108,17 @@ def encode_control(
             ("mic", mic),
             ("buffer", buffer),
             ("mirror", mirror),
+            ("deskView", desk_view),
+            ("deskPreset", desk_preset),
+            ("deskX0", desk_x0),
+            ("deskY0", desk_y0),
+            ("deskX1", desk_x1),
+            ("deskY1", desk_y1),
+            ("deskX2", desk_x2),
+            ("deskY2", desk_y2),
+            ("deskX3", desk_x3),
+            ("deskY3", desk_y3),
+            ("deskFallback", desk_fallback),
         ]
     )
     return frame(CONTROL, payload)

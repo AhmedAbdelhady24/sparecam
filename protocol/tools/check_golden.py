@@ -30,6 +30,12 @@ def main() -> None:
     assert control["facing"] == "back" and control["zoom"] == 1.0 and control["ev"] == 0.0
     assert control["buffer"] == "latest" and control["jpegQuality"] == 60 and control["mic"] is True
     assert control["mirror"] is False
+    assert control["deskView"] is False and control["deskPreset"] == "custom"
+    assert control["deskX0"] == 0.0 and control["deskY0"] == 0.0
+    assert control["deskX1"] == 1.0 and control["deskY1"] == 0.0
+    assert control["deskX2"] == 1.0 and control["deskY2"] == 1.0
+    assert control["deskX3"] == 0.0 and control["deskY3"] == 1.0
+    assert control["deskFallback"] is False
     assert messages[3].msg_type == VIDEO
     assert (pts, width, height, jpeg) == (1_000_000, 640, 480, bytes([0xFF, 0xD8, 0xFF, 0xD9]))
     assert messages[4].msg_type == AUDIO

@@ -64,10 +64,12 @@ Phone hello:
 Control, key order fixed:
 
 ```json
-{"type":"set","facing":"back","torch":false,"rotation":0,"zoom":1.0,"ev":0.0,"wb":"auto","preset":"balanced","width":1280,"height":720,"fps":24,"jpegQuality":60,"mic":true,"buffer":"latest","mirror":false}
+{"type":"set","facing":"back","torch":false,"rotation":0,"zoom":1.0,"ev":0.0,"wb":"auto","preset":"balanced","width":1280,"height":720,"fps":24,"jpegQuality":60,"mic":true,"buffer":"latest","mirror":false,"deskView":false,"deskPreset":"custom","deskX0":0.0,"deskY0":0.0,"deskX1":1.0,"deskY1":0.0,"deskX2":1.0,"deskY2":1.0,"deskX3":0.0,"deskY3":1.0,"deskFallback":false}
 ```
 
 `facing` is `back` or `front`. `mirror` flips left↔right after rotation once on the phone (so Teams matches the toggle). Lens switch defaults `mirror` to front=on / back=off. `rotation` is clockwise degrees after sensor orientation: `0`, `90`, `180`, or `270`. `wb` is `auto`, `daylight`, `cloudy`, `tungsten`, or `fluorescent`. `preset` is `latency`, `balanced`, or `quality`. `buffer` is `latest` or `smooth`. `zoom` and `ev` are JSON numbers with one decimal place (tenths). Other numbers are integers. Bools are `true` or `false`. JSON is compact UTF-8 with no extra spaces. On the phone, `torch` with the back camera is the LED. With the front camera it lights the screen instead, because the front camera has no LED.
+
+`deskView` toggles Desk View on the existing SpareCam camera (synced like `mirror`). When on, the phone prefers the ultra-wide lens, crops to the desk quad, perspective-warps and rotates 180° on the GPU before JPEG encode. `deskPreset` is `custom`, `monitor`, or `stand`. `deskX0`…`deskY3` are normalized 0–1 corner coords in image space, order TL → TR → BR → BL (defaults are the full frame). `deskFallback` is set by the phone when Desk View is on but no ultra-wide exists (main lens is used with a warning).
 
 Pair reject:
 

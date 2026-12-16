@@ -68,6 +68,17 @@ struct ControlState: Equatable {
     var mic = true
     var buffer = "latest"
     var mirror = false
+    var deskView = false
+    var deskPreset = "custom"
+    var deskX0 = 0.0
+    var deskY0 = 0.0
+    var deskX1 = 1.0
+    var deskY1 = 0.0
+    var deskX2 = 1.0
+    var deskY2 = 1.0
+    var deskX3 = 0.0
+    var deskY3 = 1.0
+    var deskFallback = false
 
     /// Front starts mirrored; back starts off.
     static func defaultMirror(for facing: String) -> Bool { facing == "front" }
@@ -112,6 +123,17 @@ struct ControlState: Equatable {
         if let value = fields["mic"] { state.mic = try value.asBool() }
         if let value = fields["buffer"] { state.buffer = try value.asString() }
         if let value = fields["mirror"] { state.mirror = try value.asBool() }
+        if let value = fields["deskView"] { state.deskView = try value.asBool() }
+        if let value = fields["deskPreset"] { state.deskPreset = try value.asString() }
+        if let value = fields["deskX0"] { state.deskX0 = try value.asDouble() }
+        if let value = fields["deskY0"] { state.deskY0 = try value.asDouble() }
+        if let value = fields["deskX1"] { state.deskX1 = try value.asDouble() }
+        if let value = fields["deskY1"] { state.deskY1 = try value.asDouble() }
+        if let value = fields["deskX2"] { state.deskX2 = try value.asDouble() }
+        if let value = fields["deskY2"] { state.deskY2 = try value.asDouble() }
+        if let value = fields["deskX3"] { state.deskX3 = try value.asDouble() }
+        if let value = fields["deskY3"] { state.deskY3 = try value.asDouble() }
+        if let value = fields["deskFallback"] { state.deskFallback = try value.asBool() }
         return state
     }
 }
@@ -164,6 +186,17 @@ enum FrameCodec {
             ("mic", state.mic),
             ("buffer", state.buffer),
             ("mirror", state.mirror),
+            ("deskView", state.deskView),
+            ("deskPreset", state.deskPreset),
+            ("deskX0", state.deskX0),
+            ("deskY0", state.deskY0),
+            ("deskX1", state.deskX1),
+            ("deskY1", state.deskY1),
+            ("deskX2", state.deskX2),
+            ("deskY2", state.deskY2),
+            ("deskX3", state.deskX3),
+            ("deskY3", state.deskY3),
+            ("deskFallback", state.deskFallback),
         ]))
     }
 

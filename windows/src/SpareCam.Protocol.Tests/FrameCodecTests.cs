@@ -90,6 +90,40 @@ public class FrameCodecTests
         Assert.Equal("front", decoded.Facing);
     }
 
+    [Fact]
+    public void DeskViewRoundTrips()
+    {
+        var state = new ControlState
+        {
+            DeskView = true,
+            DeskPreset = "monitor",
+            DeskX0 = 0.1,
+            DeskY0 = 0.2,
+            DeskX1 = 0.9,
+            DeskY1 = 0.2,
+            DeskX2 = 0.8,
+            DeskY2 = 0.9,
+            DeskX3 = 0.2,
+            DeskY3 = 0.9,
+            DeskFallback = true,
+        };
+        var encoded = FrameCodec.EncodeControl(state);
+        var messages = FrameCodec.DecodeAll(encoded);
+        var control = Assert.IsType<StreamMessage.Control>(Assert.Single(messages));
+        var decoded = ControlState.FromJson(control.Fields);
+        Assert.True(decoded.DeskView);
+        Assert.Equal("monitor", decoded.DeskPreset);
+        Assert.Equal(0.1, decoded.DeskX0);
+        Assert.Equal(0.2, decoded.DeskY0);
+        Assert.Equal(0.9, decoded.DeskX1);
+        Assert.Equal(0.2, decoded.DeskY1);
+        Assert.Equal(0.8, decoded.DeskX2);
+        Assert.Equal(0.9, decoded.DeskY2);
+        Assert.Equal(0.2, decoded.DeskX3);
+        Assert.Equal(0.9, decoded.DeskY3);
+        Assert.True(decoded.DeskFallback);
+    }
+
     [Theory]
     [InlineData("back", false)]
     [InlineData("front", true)]

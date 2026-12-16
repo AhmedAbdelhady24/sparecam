@@ -68,4 +68,34 @@ class FrameCodecTest {
         val decoded = FrameCodec.decodeAll(FrameCodec.encodeControl(state)).single() as StreamMessage.Control
         assertTrue(ControlState.fromJson(decoded.fields).mirror)
     }
+
+    @Test
+    fun deskViewRoundTrips() {
+        val state = ControlState(
+            deskView = true,
+            deskPreset = "monitor",
+            deskX0 = 0.1,
+            deskY0 = 0.2,
+            deskX1 = 0.9,
+            deskY1 = 0.2,
+            deskX2 = 0.8,
+            deskY2 = 0.9,
+            deskX3 = 0.2,
+            deskY3 = 0.9,
+            deskFallback = true,
+        )
+        val decoded = FrameCodec.decodeAll(FrameCodec.encodeControl(state)).single() as StreamMessage.Control
+        val next = ControlState.fromJson(decoded.fields)
+        assertTrue(next.deskView)
+        assertEquals("monitor", next.deskPreset)
+        assertEquals(0.1, next.deskX0, 0.0)
+        assertEquals(0.2, next.deskY0, 0.0)
+        assertEquals(0.9, next.deskX1, 0.0)
+        assertEquals(0.2, next.deskY1, 0.0)
+        assertEquals(0.8, next.deskX2, 0.0)
+        assertEquals(0.9, next.deskY2, 0.0)
+        assertEquals(0.2, next.deskX3, 0.0)
+        assertEquals(0.9, next.deskY3, 0.0)
+        assertTrue(next.deskFallback)
+    }
 }

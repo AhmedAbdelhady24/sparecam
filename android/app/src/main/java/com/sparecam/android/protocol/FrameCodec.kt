@@ -44,6 +44,17 @@ data class ControlState(
     var mic: Boolean = true,
     var buffer: String = "latest",
     var mirror: Boolean = false,
+    var deskView: Boolean = false,
+    var deskPreset: String = "custom",
+    var deskX0: Double = 0.0,
+    var deskY0: Double = 0.0,
+    var deskX1: Double = 1.0,
+    var deskY1: Double = 0.0,
+    var deskX2: Double = 1.0,
+    var deskY2: Double = 1.0,
+    var deskX3: Double = 0.0,
+    var deskY3: Double = 1.0,
+    var deskFallback: Boolean = false,
 ) {
     fun normalizedRotation(): Int {
         val degrees = ((rotation % 360) + 360) % 360
@@ -93,6 +104,17 @@ data class ControlState(
         "mic" to mic,
         "buffer" to buffer,
         "mirror" to mirror,
+        "deskView" to deskView,
+        "deskPreset" to deskPreset,
+        "deskX0" to deskX0,
+        "deskY0" to deskY0,
+        "deskX1" to deskX1,
+        "deskY1" to deskY1,
+        "deskX2" to deskX2,
+        "deskY2" to deskY2,
+        "deskX3" to deskX3,
+        "deskY3" to deskY3,
+        "deskFallback" to deskFallback,
     )
 
     companion object {
@@ -112,6 +134,17 @@ data class ControlState(
             fields["mic"]?.let { state.mic = it.asBool() }
             fields["buffer"]?.let { state.buffer = it.asString() }
             fields["mirror"]?.let { state.mirror = it.asBool() }
+            fields["deskView"]?.let { state.deskView = it.asBool() }
+            fields["deskPreset"]?.let { state.deskPreset = it.asString() }
+            fields["deskX0"]?.let { state.deskX0 = it.asDouble() }
+            fields["deskY0"]?.let { state.deskY0 = it.asDouble() }
+            fields["deskX1"]?.let { state.deskX1 = it.asDouble() }
+            fields["deskY1"]?.let { state.deskY1 = it.asDouble() }
+            fields["deskX2"]?.let { state.deskX2 = it.asDouble() }
+            fields["deskY2"]?.let { state.deskY2 = it.asDouble() }
+            fields["deskX3"]?.let { state.deskX3 = it.asDouble() }
+            fields["deskY3"]?.let { state.deskY3 = it.asDouble() }
+            fields["deskFallback"]?.let { state.deskFallback = it.asBool() }
             return state
         }
     }
