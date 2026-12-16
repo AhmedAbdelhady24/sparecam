@@ -163,6 +163,8 @@ public partial class MainWindow : Window
         Facing.SelectedItem = _control.Facing;
         Torch.IsChecked = _control.Torch;
         Mirror.IsChecked = _control.Mirror;
+        DeskView.IsChecked = _control.DeskView;
+        DeskFallbackWarn.Visibility = _control.DeskFallback ? Visibility.Visible : Visibility.Collapsed;
         Mic.IsChecked = _control.Mic;
         Zoom.Value = _control.Zoom;
         Exposure.Value = _control.Ev;
@@ -237,6 +239,8 @@ public partial class MainWindow : Window
         _control.Mic = state.Mic;
         _control.Buffer = state.Buffer;
         _control.Mirror = state.Mirror;
+        _control.DeskView = state.DeskView;
+        _control.DeskFallback = state.DeskFallback;
         ApplyStateToControls();
     }
 
@@ -331,6 +335,7 @@ public partial class MainWindow : Window
         _control.Torch = Torch.IsChecked == true;
         // Front defaults to mirrored (selfie); back defaults off. Manual Mirror wins until the lens changes.
         _control.Mirror = facingChanged ? ControlState.DefaultMirror(facing) : Mirror.IsChecked == true;
+        _control.DeskView = DeskView.IsChecked == true;
         _control.Rotation = int.TryParse(Rotation.SelectedItem as string, out var rotation) ? rotation : 0;
         _control.Mic = Mic.IsChecked == true;
         _control.Zoom = Math.Round(Zoom.Value, 1);
