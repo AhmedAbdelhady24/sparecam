@@ -23,7 +23,6 @@ object DeskPresets {
     const val MONITOR = "monitor"
     const val STAND = "stand"
 
-    /** Full-frame identity (no crop). */
     val IDENTITY = listOf(
         DeskCorner(0.0, 0.0),
         DeskCorner(1.0, 0.0),
@@ -31,10 +30,6 @@ object DeskPresets {
         DeskCorner(0.0, 1.0),
     )
 
-    /**
-     * Phone above a monitor bezel: trapezoid wider at the bottom of the image
-     * (desk/keyboard area opens toward the user).
-     */
     val MONITOR_CORNERS = listOf(
         DeskCorner(0.20, 0.30),
         DeskCorner(0.80, 0.30),
@@ -42,10 +37,6 @@ object DeskPresets {
         DeskCorner(0.06, 0.90),
     )
 
-    /**
-     * Phone on a stand looking down: slightly taller inset trapezoid for a
-     * steeper look-down angle.
-     */
     val STAND_CORNERS = listOf(
         DeskCorner(0.24, 0.18),
         DeskCorner(0.76, 0.18),
@@ -123,9 +114,10 @@ class DeskCalibrationStore(context: Context) {
         if (!prefs.contains("${prefix}preset")) return null
         val preset = DeskPresets.normalizePreset(prefs.getString("${prefix}preset", DeskPresets.CUSTOM)!!)
         val corners = (0 until 4).map { i ->
+            val fallback = DeskPresets.IDENTITY[i]
             DeskCorner(
-                prefs.getFloat("${prefix}x$i", defaultX(i)).toDouble(),
-                prefs.getFloat("${prefix}y$i", defaultY(i)).toDouble(),
+                prefs.getFloat("${prefix}x$i", fallback.x.toFloat()).toDouble(),
+                prefs.getFloat("${prefix}y$i", fallback.y.toFloat()).toDouble(),
             ).clamped()
         }
         return DeskCalibration(preset, corners)
@@ -152,16 +144,6 @@ class DeskCalibrationStore(context: Context) {
     }
 
     private fun keyPrefix(deviceKey: String): String = "desk.$deviceKey."
-
-    private fun defaultX(index: Int): Float = when (index) {
-        0, 3 -> 0f
-        else -> 1f
-    }
-
-    private fun defaultY(index: Int): Float = when (index) {
-        0, 1 -> 0f
-        else -> 1f
-    }
 
     companion object {
         private const val PREFS = "sparecam_desk"
