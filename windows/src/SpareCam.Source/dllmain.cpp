@@ -10,6 +10,18 @@ HMODULE g_instance = nullptr;
 
 const wchar_t* kClsidPath = L"Software\\Classes\\CLSID\\{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}";
 
+bool TokenIsElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return false;
+    }
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    const BOOL ok = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size);
+    CloseHandle(token);
+    return ok && elevation.TokenIsElevated != 0;
+}
+
 HRESULT WriteRegistration(HKEY root) {
     wchar_t path[MAX_PATH];
     if (!GetModuleFileNameW(g_instance, path, MAX_PATH)) {
@@ -42,6 +54,32 @@ HRESULT DeleteRegistration(HKEY root) {
     RegDeleteKeyW(root, kClsidPath);
     return S_OK;
 }
+
+// Remove HKCU/HKLM InprocServer32 entries that point at a missing DLL or a path other than
+// this module — leftover portable/dev builds made Frame Server load the wrong binary.
+HRESULT PurgeStaleInproc(HKEY root, const wchar_t* selfPath) {
+    const std::wstring inprocPath = std::wstring(kClsidPath) + L"\\InprocServer32";
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, inprocPath.c_str(), 0, KEY_READ | KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
+        return S_OK;
+    }
+    wchar_t existing[MAX_PATH] = {};
+    DWORD type = 0;
+    DWORD bytes = sizeof(existing);
+    const LSTATUS status = RegQueryValueExW(key, nullptr, nullptr, &type, reinterpret_cast<LPBYTE>(existing), &bytes);
+    RegCloseKey(key);
+    if (status != ERROR_SUCCESS || type != REG_SZ) {
+        DeleteRegistration(root);
+        return S_OK;
+    }
+    const DWORD attrs = GetFileAttributesW(existing);
+    const bool missing = attrs == INVALID_FILE_ATTRIBUTES;
+    const bool different = _wcsicmp(existing, selfPath) != 0;
+    if (missing || different) {
+        DeleteRegistration(root);
+    }
+    return S_OK;
+}
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
@@ -66,9 +104,17 @@ STDAPI DllCanUnloadNow() {
 STDAPI DllRegisterServer() {
     // Frame Server (LocalService) only sees HKLM. HKCU-only registration makes
     // IMFVirtualCamera::Start fail with E_ACCESSDENIED even when Activate works.
+    wchar_t selfPath[MAX_PATH] = {};
+    if (!GetModuleFileNameW(g_instance, selfPath, MAX_PATH)) {
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+
+    // Always drop stale HKCU pointers (portable exe, old build dirs). HKLM needs admin.
+    PurgeStaleInproc(HKEY_CURRENT_USER, selfPath);
     if (!IsUserAnAdmin()) {
         return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
     }
+    PurgeStaleInproc(HKEY_LOCAL_MACHINE, selfPath);
     // Keep HKCU in sync for the creating user, but HKLM is authoritative.
     WriteRegistration(HKEY_CURRENT_USER);
     return WriteRegistration(HKEY_LOCAL_MACHINE);
@@ -88,4 +134,8 @@ extern "C" __declspec(dllexport) int SpareCam_Register() {
 
 extern "C" __declspec(dllexport) int SpareCam_Unregister() {
     return DllUnregisterServer();
+}
+
+extern "C" __declspec(dllexport) int SpareCam_IsElevated() {
+    return TokenIsElevated() ? 1 : 0;
 }

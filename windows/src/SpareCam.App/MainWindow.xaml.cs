@@ -74,6 +74,31 @@ public partial class MainWindow : Window
         }
         var created = NativeCamera.SpareCam_CreateFrameBuffer();
         var registered = NativeCamera.SpareCam_Register();
+        var elevated = NativeCamera.SpareCam_IsElevated() != 0;
+
+        // Elevated Start uses a different token than a normal launch. Frame Server often
+        // returns E_NOINTERFACE from IMFVirtualCamera::Start for CurrentUser cameras created
+        // elevated, even when Register (HKLM) succeeded. Re-register, then relaunch normally.
+        if (elevated)
+        {
+            CameraStatus.Text =
+                "Administrator registration finished (0x" + registered.ToString("X8") +
+                "). Restarting SpareCam without elevation so the virtual camera can start for your user session…";
+            try
+            {
+                RelaunchUnelevated();
+                Close();
+            }
+            catch (Exception ex)
+            {
+                CameraStatus.Text =
+                    "Registered as administrator (0x" + registered.ToString("X8") +
+                    ") but could not restart without elevation (" + ex.Message +
+                    "). Quit this window and open SpareCam normally from the Start Menu.";
+            }
+            return;
+        }
+
         var started = NativeCamera.SpareCam_StartVirtualCamera();
         _cameraReady = started == 0;
         if (_cameraReady)
@@ -90,7 +115,7 @@ public partial class MainWindow : Window
             ") at " + stageText +
             ". Register returned 0x" + registered.ToString("X8") +
             " and the frame buffer returned 0x" + created.ToString("X8") +
-            ". Register and the frame buffer only prepare COM registration and shared memory; Windows Frame Server still has to activate the media source. 0x80004002 means a required source interface was missing. Windows 11 22H2 or newer is required. If this keeps failing, run SpareCam once as administrator.";
+            ". Register and the frame buffer only prepare COM registration and the shared frame file; Windows Frame Server still has to activate the media source. Windows 11 22H2 or newer is required. If Teams lists SpareCam but the picture stays black, reinstall so ProgramData ACLs are refreshed. If Start keeps failing, use “Register camera as administrator” once, then open SpareCam normally.";
     }
 
     private void Shutdown()
@@ -372,6 +397,23 @@ public partial class MainWindow : Window
         {
             UseShellExecute = true,
             Verb = "runas",
+        });
+        Close();
+    }
+
+    private static void RelaunchUnelevated()
+    {
+        var path = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new InvalidOperationException("Process path is unavailable.");
+        }
+        // explorer.exe starts the app with the normal (non-elevated) user token.
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = "\"" + path + "\"",
+            UseShellExecute = true,
         });
     }
 }

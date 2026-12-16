@@ -12,6 +12,7 @@ EXPORTS
     SpareCam_FrameBufferPath
     SpareCam_Register
     SpareCam_Unregister
+    SpareCam_IsElevated
     SpareCam_StartVirtualCamera
     SpareCam_StartStage
     SpareCam_StopVirtualCamera

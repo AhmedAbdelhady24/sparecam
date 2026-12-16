@@ -19,7 +19,7 @@ jobs:
       - name: Virtual camera
         run: |
           cmake -S windows/src/SpareCam.Source -B windows/src/SpareCam.Source/build -A x64
-          cmake --build windows/src/SpareCam.Source/build --config Release --target SpareCamSource SpareCamVCamSmoke
+          cmake --build windows/src/SpareCam.Source/build --config Release --target SpareCamSource SpareCamVCamSmoke SpareCamVCamCaptureE2E
       - name: Virtual camera smoke (frames + Activate + Start)
         shell: pwsh
         run: |
@@ -80,6 +80,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "VCamSmoke failed with exit $LASTEXITCODE (4=E_NOINTERFACE, 6=Start failed, 7=frame round-trip failed, 8=Local fallback)"
           }
+
+          # Real MF consumer path (Frame Server), not just SpareCam_ReadFrame.
+          $capture = Join-Path $dir "SpareCamVCamCaptureE2E.exe"
+          if (-not (Test-Path $capture)) { throw "Missing $capture" }
+          & $capture $installedDll
+          if ($LASTEXITCODE -ne 0) {
+            throw "VCamCaptureE2E (smoke install) failed with exit $LASTEXITCODE (7=black/no samples, 10=elevated Start)"
+          }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out
       - name: Desktop app (single-file exe)
@@ -116,6 +124,140 @@ jobs:
           & $iscc "/DSourceDir=$PWD\windows\out-install" "$PWD\windows\installer\SpareCam.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
           Get-Item SpareCam-windows-0.1.3-setup.exe | Format-List FullName, Length
+      - name: Installed setup E2E (normal user + elevated)
+        shell: pwsh
+        run: |
+          $setup = Join-Path $PWD "SpareCam-windows-0.1.3-setup.exe"
+          if (-not (Test-Path $setup)) { throw "Missing $setup" }
+          $capture = "windows\src\SpareCam.Source\build\Release\SpareCamVCamCaptureE2E.exe"
+          if (-not (Test-Path $capture)) { throw "Missing $capture" }
+
+          Write-Host "Silent-installing setup..."
+          $install = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/NORESTART","/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Setup failed: $($install.ExitCode)" }
+
+          $dll = "C:\Program Files\SpareCam\SpareCam.Source.dll"
+          if (-not (Test-Path $dll)) { throw "Installed DLL missing: $dll" }
+          $hklm = "HKLM:\Software\Classes\CLSID\{6F1C8A24-9B37-4E5D-A1C0-7D2E4B8F91A6}\InprocServer32"
+          if (-not (Test-Path $hklm)) { throw "Missing HKLM InprocServer32 after setup" }
+          $inproc = (Get-ItemProperty $hklm).'(default)'
+          Write-Host "Installed HKLM InprocServer32:" $inproc
+          if ($inproc -ne $dll) { throw "HKLM points at stale path: $inproc" }
+
+          # Webcam privacy for machine + default user.
+          foreach ($root in @(
+            "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam",
+            "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+          )) {
+            New-Item -Path $root -Force | Out-Null
+            New-ItemProperty -Path $root -Name Value -Value Allow -PropertyType String -Force | Out-Null
+            $non = Join-Path $root "NonPackaged"
+            New-Item -Path $non -Force | Out-Null
+            New-ItemProperty -Path $non -Name Value -Value Allow -PropertyType String -Force | Out-Null
+          }
+
+          # --- Elevated path (runner is admin): Register OK; Start may be E_NOINTERFACE (exit 10).
+          Write-Host "=== Elevated CaptureE2E ==="
+          & $capture $dll
+          $elevExit = $LASTEXITCODE
+          Write-Host "Elevated CaptureE2E exit=$elevExit"
+          if ($elevExit -notin @(0, 10)) {
+            throw "Elevated CaptureE2E unexpected exit $elevExit"
+          }
+
+          # --- Normal (non-admin) user path: must Start + MF-capture non-black frames.
+          $user = "sparecamuser"
+          $passPlain = "SpareCam-E2E-Passw0rd!"
+          $sec = ConvertTo-SecureString $passPlain -AsPlainText -Force
+          Get-LocalUser -Name $user -ErrorAction SilentlyContinue | Remove-LocalUser -Confirm:$false
+          New-LocalUser -Name $user -Password $sec -PasswordNeverExpires -UserMayNotChangePassword | Out-Null
+          Add-LocalGroupMember -Group "Users" -Member $user -ErrorAction SilentlyContinue
+
+          # Copy the harness where a limited user can execute it (build dir may be locked down).
+          $harnessDir = "C:\Users\Public\SpareCamE2E"
+          New-Item -ItemType Directory -Force -Path $harnessDir | Out-Null
+          Copy-Item (Resolve-Path $capture) (Join-Path $harnessDir "SpareCamVCamCaptureE2E.exe") -Force
+          $harness = Join-Path $harnessDir "SpareCamVCamCaptureE2E.exe"
+          $outLog = Join-Path $harnessDir "out.log"
+          $errLog = Join-Path $harnessDir "err.log"
+          $exitFile = Join-Path $harnessDir "exit.code"
+          Remove-Item $outLog, $errLog, $exitFile -ErrorAction SilentlyContinue
+          icacls $harnessDir /grant "${user}:(OI)(CI)F" | Out-Null
+
+          # Let the limited user read Program Files\SpareCam and use ProgramData frame bus.
+          icacls "C:\Program Files\SpareCam" /grant "${user}:(OI)(CI)RX" | Out-Null
+          New-Item -ItemType Directory -Force -Path "C:\ProgramData\SpareCam" | Out-Null
+          icacls "C:\ProgramData\SpareCam" /grant "${user}:(OI)(CI)M" /grant "*S-1-5-19:(OI)(CI)M" /grant "*S-1-5-18:(OI)(CI)F" | Out-Null
+
+          $wrapper = Join-Path $harnessDir "run.cmd"
+          $cmdLines = @(
+            '@echo off',
+            ('"{0}" "{1}" >"{2}" 2>"{3}"' -f $harness, $dll, $outLog, $errLog),
+            ('echo %ERRORLEVEL% >"{0}"' -f $exitFile)
+          )
+          Set-Content -Path $wrapper -Value $cmdLines -Encoding ASCII
+
+          # Scheduled tasks with a password require SeBatchLogonRight.
+          $account = "$env:COMPUTERNAME\$user"
+          $sid = (New-Object System.Security.Principal.NTAccount($account)).Translate([System.Security.Principal.SecurityIdentifier]).Value
+          $cfg = Join-Path $env:TEMP "sparecam-secedit.cfg"
+          $db = Join-Path $env:TEMP "sparecam-secedit.sdb"
+          secedit /export /cfg $cfg | Out-Null
+          $lines = Get-Content $cfg
+          $right = "SeBatchLogonRight"
+          $updated = $false
+          $newLines = foreach ($line in $lines) {
+            if ($line -like "$right*") {
+              if ($line -notlike "*$sid*") {
+                if ($line.TrimEnd().EndsWith("=") -or $line.TrimEnd().EndsWith("= ")) {
+                  $line = "$right = *$sid"
+                } else {
+                  $line = "$line,*$sid"
+                }
+              }
+              $updated = $true
+            }
+            $line
+          }
+          if (-not $updated) {
+            $newLines += "$right = *$sid"
+          }
+          Set-Content -Path $cfg -Value $newLines -Encoding Unicode
+          secedit /configure /db $db /cfg $cfg /areas USER_RIGHTS | Out-Null
+          Write-Host "Granted SeBatchLogonRight to $account ($sid)"
+
+          $task = "SpareCamInstalledE2E"
+          schtasks /Delete /TN $task /F 2>$null | Out-Null
+          # After SeBatchLogonRight, password tasks can start. Use a future /ST then /Run immediately.
+          $st = (Get-Date).AddMinutes(5).ToString("HH:mm")
+          $tr = "cmd.exe /c `"$wrapper`""
+          & schtasks /Create /TN $task /TR $tr /SC ONCE /ST $st /RU $account /RP $passPlain /RL LIMITED /F
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Create failed: $LASTEXITCODE" }
+
+          Write-Host "=== Normal-user CaptureE2E (scheduled task) ==="
+          & schtasks /Run /TN $task
+          if ($LASTEXITCODE -ne 0) { throw "schtasks /Run failed: $LASTEXITCODE" }
+
+          $deadline = (Get-Date).AddMinutes(3)
+          while ((Get-Date) -lt $deadline -and -not (Test-Path $exitFile)) {
+            Start-Sleep -Seconds 2
+          }
+          if (-not (Test-Path $exitFile)) {
+            Write-Host "--- user stdout ---"; if (Test-Path $outLog) { Get-Content $outLog | Write-Host }
+            Write-Host "--- user stderr ---"; if (Test-Path $errLog) { Get-Content $errLog | Write-Host }
+            throw "Normal-user CaptureE2E timed out (no exit.code)"
+          }
+          $userExit = [int]((Get-Content $exitFile -Raw).Trim())
+          Write-Host "--- user stdout ---"
+          if (Test-Path $outLog) { Get-Content $outLog | Write-Host }
+          Write-Host "--- user stderr ---"
+          if (Test-Path $errLog) { Get-Content $errLog | Write-Host }
+          Write-Host "Normal-user CaptureE2E exit=$userExit"
+          schtasks /Delete /TN $task /F 2>$null | Out-Null
+          if ($userExit -ne 0) {
+            throw "Normal-user installed CaptureE2E failed with exit $userExit (must be 0: Start + non-black MF samples)"
+          }
+          Write-Host "OK installed setup E2E (elevated exit=$elevExit, user exit=0)"
       - uses: actions/upload-artifact@v4
         with:
           name: SpareCam-windows
