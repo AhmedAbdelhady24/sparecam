@@ -107,7 +107,7 @@ jobs:
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -o windows/out-exe
-          Copy-Item windows\out-exe\SpareCam.exe SpareCam-windows-0.1.4.exe -Force
+          Copy-Item windows\out-exe\SpareCam.exe SpareCam-windows-0.1.5.exe -Force
       - name: Desktop app (installer payload)
         shell: pwsh
         run: |
@@ -119,7 +119,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item windows\src\SpareCam.Source\build\Release\SpareCam.Source.dll windows\out\
-          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.4.zip -Force
+          Compress-Archive -Path windows\out\* -DestinationPath SpareCam-windows-0.1.5.zip -Force
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup -y --no-progress
@@ -130,11 +130,11 @@ jobs:
           if (-not (Test-Path $iscc)) { throw "ISCC.exe missing after choco install" }
           & $iscc "/DSourceDir=$PWD\windows\out-install" "$PWD\windows\installer\SpareCam.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
-          Get-Item SpareCam-windows-0.1.4-setup.exe | Format-List FullName, Length
+          Get-Item SpareCam-windows-0.1.5-setup.exe | Format-List FullName, Length
       - name: Installed setup E2E (normal user + elevated)
         shell: pwsh
         run: |
-          $setup = Join-Path $PWD "SpareCam-windows-0.1.4-setup.exe"
+          $setup = Join-Path $PWD "SpareCam-windows-0.1.5-setup.exe"
           if (-not (Test-Path $setup)) { throw "Missing $setup" }
           $capture = "windows\src\SpareCam.Source\build\Release\SpareCamVCamCaptureE2E.exe"
           if (-not (Test-Path $capture)) { throw "Missing $capture" }
@@ -269,6 +269,6 @@ jobs:
         with:
           name: SpareCam-windows
           path: |
-            SpareCam-windows-0.1.4.zip
-            SpareCam-windows-0.1.4.exe
-            SpareCam-windows-0.1.4-setup.exe
+            SpareCam-windows-0.1.5.zip
+            SpareCam-windows-0.1.5.exe
+            SpareCam-windows-0.1.5-setup.exe
