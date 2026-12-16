@@ -104,6 +104,26 @@ class DeskWarpTest {
         assertEquals(width * height * 3 / 2, out.bytes.size)
     }
 
+    @Test
+    fun cpuBackendMatchesReferenceWarp() {
+        val width = 8
+        val height = 4
+        val nv21 = ByteArray(width * height * 3 / 2) { idx -> (idx % 97).toByte() }
+        val corners = DeskWarp.Corners(
+            x0 = 0.1, y0 = 0.05,
+            x1 = 0.9, y1 = 0.1,
+            x2 = 0.85, y2 = 0.95,
+            x3 = 0.15, y3 = 0.9,
+        )
+        val viaBackend = DeskWarpGles.Cpu.warp(nv21, width, height, corners)
+        val direct = DeskWarp.warpNv21(nv21, width, height, corners)
+        assertEquals(direct.width, viaBackend.width)
+        assertEquals(direct.height, viaBackend.height)
+        for (i in direct.bytes.indices) {
+            assertEquals("byte $i", direct.bytes[i], viaBackend.bytes[i])
+        }
+    }
+
     private fun assertNear(expected: DeskWarp.Point, actual: DeskWarp.Point, epsilon: Double = 1e-6) {
         val dist = hypot(expected.x - actual.x, expected.y - actual.y)
         assertTrue(

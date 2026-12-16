@@ -9,8 +9,8 @@ import kotlin.math.min
  * Corners are normalized 0–1 in TL→TR→BR→BL order. The warp maps the source
  * quad onto the full output frame (same encode size), then rotates 180°.
  *
- * Production frames use [warpNv21] (CPU reference). [DeskWarpGles] is the
- * hook for a future off-thread GLES path without changing call sites.
+ * [warpNv21] is the CPU reference (tests + GL fallback). Production frames
+ * go through [DeskWarpGles] (GLES by default).
  */
 object DeskWarp {
     data class Point(val x: Double, val y: Double)
