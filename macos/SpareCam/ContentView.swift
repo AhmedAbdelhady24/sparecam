@@ -407,6 +407,12 @@ struct ContentView: View {
             }
             ChromeToggle(title: "Light", isOn: $control.torch)
             ChromeToggle(title: "Mirror", isOn: $control.mirror)
+            ChromeToggle(title: "Desk View", isOn: $control.deskView)
+            if control.deskFallback {
+                Text("No ultra-wide — using main camera")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Chrome.soft)
+            }
             labeled("Rotation") {
                 ChromeMenu(selection: $control.rotation) {
                     Text("0°").tag(0)

@@ -474,6 +474,14 @@
                         <ComboBox x:Name="Facing" SelectionChanged="Control_Changed" />
                         <CheckBox x:Name="Torch" Content="Light" Checked="Control_Changed" Unchecked="Control_Changed" />
                         <CheckBox x:Name="Mirror" Content="Mirror" Checked="Control_Changed" Unchecked="Control_Changed" />
+                        <CheckBox x:Name="DeskView" Content="Desk View" Checked="Control_Changed" Unchecked="Control_Changed" />
+                        <TextBlock x:Name="DeskFallbackWarn"
+                                   Text="No ultra-wide — using main camera"
+                                   TextWrapping="Wrap"
+                                   Foreground="{StaticResource Soft}"
+                                   FontSize="12"
+                                   Margin="0,2,0,4"
+                                   Visibility="Collapsed" />
                         <TextBlock Text="Rotation" Style="{StaticResource FieldLabel}" />
                         <ComboBox x:Name="Rotation" SelectionChanged="Control_Changed" />
                         <CheckBox x:Name="Mic" Content="Microphone" IsChecked="True" Checked="Control_Changed" Unchecked="Control_Changed" />
