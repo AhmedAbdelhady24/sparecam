@@ -99,8 +99,8 @@ int RunReadVerify(const wchar_t* dllPath) {
         FreeLibrary(module);
         return 8;
     }
-    if (!path || !wcsstr(path, L"SpareCam\\frame.dat")) {
-        printf("FAIL read-verify expected ProgramData/Public SpareCam\\frame.dat path\n");
+    if (!path || !wcsstr(path, L"Global\\SpareCam_Frames")) {
+        printf("FAIL read-verify expected Global\\SpareCam_Frames mapping (got %ls)\n", path ? path : L"");
         FreeLibrary(module);
         return 8;
     }
@@ -227,13 +227,13 @@ int wmain(int argc, wchar_t** argv) {
         CoUninitialize();
         return 8;
     }
-    if (!path || !wcsstr(path, L"SpareCam\\frame.dat")) {
-        printf("FAIL expected shared ProgramData/Public SpareCam\\frame.dat (Frame Server must see it)\n");
+    if (!path || !wcsstr(path, L"Global\\SpareCam_Frames")) {
+        printf("FAIL expected Global\\SpareCam_Frames mapping for Frame Server (got %ls)\n", path ? path : L"");
         FreeLibrary(module);
         CoUninitialize();
         return 8;
     }
-    printf("OK shared frame path for Frame Server\n");
+    printf("OK Global\\ frame mapping for Frame Server\n");
 
     const auto nv12 = MakeMarkerFrame();
     const int written = writeFrame(kWidth, kHeight, nv12.data(), static_cast<int>(nv12.size()), 123456789LL);

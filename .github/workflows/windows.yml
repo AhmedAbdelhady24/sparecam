@@ -35,8 +35,11 @@ jobs:
 
           $frameDir = "C:\ProgramData\SpareCam"
           New-Item -ItemType Directory -Force -Path $frameDir | Out-Null
-          # Local Service (Frame Server) + SYSTEM + Users must share frame.dat.
-          icacls $frameDir /grant "*S-1-5-19:(OI)(CI)M" /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-545:(OI)(CI)M" /grant "*S-1-1-0:(OI)(CI)M" | Out-Null
+          # Local Service (Frame Server) must append source.log / fs.ok and open Global\ ring helpers.
+          icacls $frameDir /grant "*S-1-5-19:(OI)(CI)F" /grant "*S-1-5-18:(OI)(CI)F" /grant "*S-1-5-32-545:(OI)(CI)M" /grant "*S-1-1-0:(OI)(CI)F" | Out-Null
+          # Pre-create log so Frame Server can append even if first CreateFile races.
+          New-Item -ItemType File -Force -Path "$frameDir\source.log" | Out-Null
+          icacls "$frameDir\source.log" /grant "*S-1-5-19:F" /grant "*S-1-5-18:F" /grant "*S-1-1-0:F" | Out-Null
           icacls $frameDir
 
           $install = "C:\Program Files\SpareCamSmoke"
@@ -86,7 +89,11 @@ jobs:
           if (-not (Test-Path $capture)) { throw "Missing $capture" }
           & $capture $installedDll
           if ($LASTEXITCODE -ne 0) {
-            throw "VCamCaptureE2E (smoke install) failed with exit $LASTEXITCODE (7=black/no samples, 10=elevated Start)"
+            throw "VCamCaptureE2E (smoke install) failed with exit $LASTEXITCODE (7=black/no samples, 9=no Frame Server log, 10=elevated Start)"
+          }
+          if (Test-Path "C:\ProgramData\SpareCam\source.log") {
+            Write-Host "--- source.log (tail) ---"
+            Get-Content "C:\ProgramData\SpareCam\source.log" -Tail 40 | Write-Host
           }
       - name: Desktop app (folder package)
         run: dotnet publish windows/src/SpareCam.App/SpareCam.App.csproj -c Release -r win-x64 --self-contained false -o windows/out
