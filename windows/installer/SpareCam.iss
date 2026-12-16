@@ -1,6 +1,6 @@
 ; SpareCam Windows installer — Program Files + COM registration for the virtual camera.
 #define MyAppName "SpareCam"
-#define MyAppVersion "0.1.3"
+#define MyAppVersion "0.1.4"
 #define MyAppPublisher "Ahmed Abdelhady"
 #define MyAppURL "https://github.com/AhmedAbdelhady24/sparecam"
 #define MyAppExeName "SpareCam.exe"
