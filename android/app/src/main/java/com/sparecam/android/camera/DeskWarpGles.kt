@@ -11,52 +11,17 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-/**
- * Desk View warp backends. Production uses [GlesRenderer] (EGL pbuffer + GLES2
- * perspective sample + 180°). [Cpu] remains the reference and automatic fallback
- * if GL init or a frame fails.
- */
-interface DeskWarpBackend {
-    fun warp(nv21: ByteArray, width: Int, height: Int, corners: DeskWarp.Corners): Yuv.Rotated
-    fun release() {}
-}
-
+// ponytail: one GLES path; CPU via DeskWarp.warpNv21 on failure — no backend swap.
 object DeskWarpGles {
     private const val TAG = "SpareCamDeskWarp"
+    private val renderer = GlesRenderer()
 
-    @Volatile
-    private var backend: DeskWarpBackend = GlesRenderer()
+    fun warp(nv21: ByteArray, width: Int, height: Int, corners: DeskWarp.Corners): Yuv.Rotated =
+        renderer.warp(nv21, width, height, corners)
 
-    fun current(): DeskWarpBackend = backend
+    fun release() = renderer.release()
 
-    fun install(next: DeskWarpBackend) {
-        val prev = backend
-        backend = next
-        if (prev !== next) prev.release()
-    }
-
-    fun resetToCpu() {
-        install(Cpu)
-    }
-
-    fun release() {
-        backend.release()
-    }
-
-    object Cpu : DeskWarpBackend {
-        override fun warp(
-            nv21: ByteArray,
-            width: Int,
-            height: Int,
-            corners: DeskWarp.Corners,
-        ): Yuv.Rotated = DeskWarp.warpNv21(nv21, width, height, corners)
-    }
-
-    /**
-     * Offscreen GLES warp: upload NV21 as Y + VU textures, sample with the
-     * dest→src homography (and 180° flip), read RGBA, convert back to NV21.
-     */
-    class GlesRenderer : DeskWarpBackend {
+    private class GlesRenderer {
         private val lock = Any()
         private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
         private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -91,13 +56,13 @@ object DeskWarpGles {
             )
             .also { it.position(0) }
 
-        override fun warp(
+        fun warp(
             nv21: ByteArray,
             width: Int,
             height: Int,
             corners: DeskWarp.Corners,
         ): Yuv.Rotated {
-            if (failed) return Cpu.warp(nv21, width, height, corners)
+            if (failed) return DeskWarp.warpNv21(nv21, width, height, corners)
             // Identity desk still needs the 180° Desk View rotation; cheap on CPU.
             if (corners.isIdentity()) {
                 return Yuv.rotateNv21(nv21, width, height, 180)
@@ -114,12 +79,12 @@ object DeskWarpGles {
                     Log.e(TAG, "GLES desk warp failed; falling back to CPU", error)
                     failed = true
                     releaseLocked()
-                    Cpu.warp(nv21, width, height, corners)
+                    DeskWarp.warpNv21(nv21, width, height, corners)
                 }
             }
         }
 
-        override fun release() {
+        fun release() {
             synchronized(lock) { releaseLocked() }
         }
 

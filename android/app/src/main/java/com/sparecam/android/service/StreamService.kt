@@ -532,7 +532,7 @@ class StreamService : Service() {
                 } ?: continue
                 try {
                     val framed = if (job.deskView) {
-                        DeskWarpGles.current().warp(job.nv21, job.width, job.height, job.deskCorners)
+                        DeskWarpGles.warp(job.nv21, job.width, job.height, job.deskCorners)
                     } else {
                         Yuv.Rotated(job.nv21, job.width, job.height)
                     }
