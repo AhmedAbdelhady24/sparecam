@@ -363,6 +363,7 @@ private fun CameraStage(
                 onPreview = onPreview,
                 modifier = Modifier.fillMaxSize(),
             )
+            // ponytail: keep read-only overlay while deskView ON; edit only when calibrating
             if (calibrating || control.deskView) {
                 DeskCornerEditor(
                     corners = control.deskCorners(),
@@ -443,14 +444,6 @@ private fun CameraStage(
                 OverlayPage(Page.Connect, selected = false, lit = lit) { onPage(Page.Connect) }
                 OverlayPage(Page.Picture, selected = false, lit = lit) { onPage(Page.Picture) }
             }
-        } else {
-            Text(
-                "Corners map to the raw camera frame (TL → TR → BR → BL).",
-                color = if (lit) ink.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center,
-                fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-            )
         }
     }
 }
@@ -539,14 +532,6 @@ private fun PicturePage(
             ) { preset ->
                 onControl(control.withDeskPreset(preset))
             }
-            Text(
-                when (DeskPresets.normalizePreset(control.deskPreset)) {
-                    DeskPresets.MONITOR -> "On monitor — wider base for a phone above the bezel."
-                    DeskPresets.STAND -> "On stand — look-down trapezoid for a phone on a stand."
-                    else -> "Custom — corners you dragged on the camera preview."
-                },
-                color = muted,
-            )
             Text(
                 "Calibrate corners",
                 color = MaterialTheme.colorScheme.onSurface,
