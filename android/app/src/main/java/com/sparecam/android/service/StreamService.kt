@@ -42,6 +42,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import com.sparecam.android.R
 import com.sparecam.android.camera.DeskViewLens
+import com.sparecam.android.camera.DeskWarp
+import com.sparecam.android.camera.DeskWarpGles
 import com.sparecam.android.camera.Yuv
 import com.sparecam.android.protocol.ControlState
 import com.sparecam.android.protocol.FrameCodec
@@ -550,6 +552,17 @@ class StreamService : Service() {
                 rotation = rotation,
                 quality = control.jpegQuality,
                 mirror = control.mirror,
+                deskView = control.deskView,
+                deskCorners = DeskWarp.Corners(
+                    x0 = control.deskX0,
+                    y0 = control.deskY0,
+                    x1 = control.deskX1,
+                    y1 = control.deskY1,
+                    x2 = control.deskX2,
+                    y2 = control.deskY2,
+                    x3 = control.deskX3,
+                    y3 = control.deskY3,
+                ),
                 smooth = control.buffer == "smooth",
                 ptsUs = System.currentTimeMillis() * 1000,
             )
@@ -576,10 +589,15 @@ class StreamService : Service() {
                 next
             } ?: continue
             try {
+                val framed = if (job.deskView) {
+                    DeskWarpGles.current().warp(job.nv21, job.width, job.height, job.deskCorners)
+                } else {
+                    Yuv.Rotated(job.nv21, job.width, job.height)
+                }
                 val (jpeg, width, height) = Yuv.nv21ToJpeg(
-                    job.nv21,
-                    job.width,
-                    job.height,
+                    framed.bytes,
+                    framed.width,
+                    framed.height,
                     job.rotation,
                     job.quality,
                     job.mirror,
@@ -829,6 +847,8 @@ class StreamService : Service() {
         val rotation: Int,
         val quality: Int,
         val mirror: Boolean,
+        val deskView: Boolean,
+        val deskCorners: DeskWarp.Corners,
         val smooth: Boolean,
         val ptsUs: Long,
     )
