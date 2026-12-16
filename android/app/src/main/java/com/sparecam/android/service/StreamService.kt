@@ -45,6 +45,8 @@ import com.sparecam.android.camera.DeskViewLens
 import com.sparecam.android.camera.DeskWarp
 import com.sparecam.android.camera.DeskWarpGles
 import com.sparecam.android.camera.Yuv
+import com.sparecam.android.desk.DeskCalibrationStore
+import com.sparecam.android.desk.withDeskCalibration
 import com.sparecam.android.protocol.ControlState
 import com.sparecam.android.protocol.FrameCodec
 import com.sparecam.android.protocol.StreamMessage
@@ -101,6 +103,7 @@ class StreamService : Service() {
     private var encodeJob: EncodeJob? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val random = SecureRandom()
+    private val deskStore by lazy { DeskCalibrationStore(this) }
 
     private val _state = MutableStateFlow(StreamUiState())
     val state: StateFlow<StreamUiState> = _state
@@ -228,7 +231,16 @@ class StreamService : Service() {
             previous.height != merged.height ||
             previous.fps != merged.fps ||
             previous.deskView != merged.deskView
+        val deskChanged = previous.deskPreset != merged.deskPreset ||
+            previous.deskX0 != merged.deskX0 || previous.deskY0 != merged.deskY0 ||
+            previous.deskX1 != merged.deskX1 || previous.deskY1 != merged.deskY1 ||
+            previous.deskX2 != merged.deskX2 || previous.deskY2 != merged.deskY2 ||
+            previous.deskX3 != merged.deskX3 || previous.deskY3 != merged.deskY3 ||
+            previous.deskView != merged.deskView
         _state.update { it.copy(control = merged.copy()) }
+        if (deskChanged) {
+            deskStore.saveFrom(merged)
+        }
         if (changedCapture && running.get()) {
             main.post { bindCamera() }
         } else {
@@ -765,10 +777,14 @@ class StreamService : Service() {
     }
 
     private fun publishIdleIdentity() {
+        val restored = deskStore.load()?.let { calibration ->
+            _state.value.control.withDeskCalibration(calibration)
+        } ?: _state.value.control
         _state.value = _state.value.copy(
             deviceName = deviceName(),
             ip = localIpv4(),
             usbConnected = usbPlugged(),
+            control = restored,
         )
     }
 
