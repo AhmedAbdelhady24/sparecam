@@ -41,6 +41,17 @@ public sealed class ControlState
     public bool Mic { get; set; } = true;
     public string Buffer { get; set; } = "latest";
     public bool Mirror { get; set; }
+    public bool DeskView { get; set; }
+    public string DeskPreset { get; set; } = "custom";
+    public double DeskX0 { get; set; }
+    public double DeskY0 { get; set; }
+    public double DeskX1 { get; set; } = 1.0;
+    public double DeskY1 { get; set; }
+    public double DeskX2 { get; set; } = 1.0;
+    public double DeskY2 { get; set; } = 1.0;
+    public double DeskX3 { get; set; }
+    public double DeskY3 { get; set; } = 1.0;
+    public bool DeskFallback { get; set; }
 
     // Front starts mirrored; back starts off.
     public static bool DefaultMirror(string facing) =>
@@ -92,6 +103,17 @@ public sealed class ControlState
         if (fields.TryGetValue("mic", out var mic)) state.Mic = mic.AsBool();
         if (fields.TryGetValue("buffer", out var buffer)) state.Buffer = buffer.AsString();
         if (fields.TryGetValue("mirror", out var mirror)) state.Mirror = mirror.AsBool();
+        if (fields.TryGetValue("deskView", out var deskView)) state.DeskView = deskView.AsBool();
+        if (fields.TryGetValue("deskPreset", out var deskPreset)) state.DeskPreset = deskPreset.AsString();
+        if (fields.TryGetValue("deskX0", out var deskX0)) state.DeskX0 = deskX0.AsDouble();
+        if (fields.TryGetValue("deskY0", out var deskY0)) state.DeskY0 = deskY0.AsDouble();
+        if (fields.TryGetValue("deskX1", out var deskX1)) state.DeskX1 = deskX1.AsDouble();
+        if (fields.TryGetValue("deskY1", out var deskY1)) state.DeskY1 = deskY1.AsDouble();
+        if (fields.TryGetValue("deskX2", out var deskX2)) state.DeskX2 = deskX2.AsDouble();
+        if (fields.TryGetValue("deskY2", out var deskY2)) state.DeskY2 = deskY2.AsDouble();
+        if (fields.TryGetValue("deskX3", out var deskX3)) state.DeskX3 = deskX3.AsDouble();
+        if (fields.TryGetValue("deskY3", out var deskY3)) state.DeskY3 = deskY3.AsDouble();
+        if (fields.TryGetValue("deskFallback", out var deskFallback)) state.DeskFallback = deskFallback.AsBool();
         return state;
     }
 }
@@ -133,7 +155,18 @@ public static class FrameCodec
             ("jpegQuality", state.JpegQuality),
             ("mic", state.Mic),
             ("buffer", state.Buffer),
-            ("mirror", state.Mirror)));
+            ("mirror", state.Mirror),
+            ("deskView", state.DeskView),
+            ("deskPreset", state.DeskPreset),
+            ("deskX0", state.DeskX0),
+            ("deskY0", state.DeskY0),
+            ("deskX1", state.DeskX1),
+            ("deskY1", state.DeskY1),
+            ("deskX2", state.DeskX2),
+            ("deskY2", state.DeskY2),
+            ("deskX3", state.DeskX3),
+            ("deskY3", state.DeskY3),
+            ("deskFallback", state.DeskFallback)));
 
     public static byte[] EncodeVideo(long ptsUs, int width, int height, byte[] jpeg)
     {
