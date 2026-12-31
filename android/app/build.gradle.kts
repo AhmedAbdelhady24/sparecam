@@ -37,9 +37,6 @@ android {
         }
         release {
             isMinifyEnabled = false
-            if (!ciKeystore.isNullOrBlank()) {
-                signingConfig = signingConfigs.getByName("ci")
-            }
         }
     }
 
