@@ -24,6 +24,23 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           # API 37 ships as platforms;android-37.0 on current cmdline-tools.
           sdkmanager "platforms;android-37.0" "build-tools;35.0.0"
+      - name: Decode the stable CI signing key
+        env:
+          SPARECAM_KEYSTORE_BASE64: ${{ secrets.SPARECAM_KEYSTORE_BASE64 }}
+          SPARECAM_KEYSTORE_PASSWORD: ${{ secrets.SPARECAM_KEYSTORE_PASSWORD }}
+          SPARECAM_KEY_ALIAS: ${{ secrets.SPARECAM_KEY_ALIAS }}
+          SPARECAM_KEY_PASSWORD: ${{ secrets.SPARECAM_KEY_PASSWORD }}
+        run: |
+          test -n "$SPARECAM_KEYSTORE_BASE64"
+          test -n "$SPARECAM_KEYSTORE_PASSWORD"
+          test -n "$SPARECAM_KEY_ALIAS"
+          test -n "$SPARECAM_KEY_PASSWORD"
+          KEYSTORE="$RUNNER_TEMP/sparecam-ci.jks"
+          echo "$SPARECAM_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          echo "SPARECAM_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "SPARECAM_KEYSTORE_PASSWORD=$SPARECAM_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "SPARECAM_KEY_ALIAS=$SPARECAM_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "SPARECAM_KEY_PASSWORD=$SPARECAM_KEY_PASSWORD" >> "$GITHUB_ENV"
       - name: Test and build
         working-directory: android
         run: |

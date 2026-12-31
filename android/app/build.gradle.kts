@@ -16,9 +16,30 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // ponytail: CI sets SPARECAM_KEYSTORE_FILE so every Actions APK shares one cert. Local debug stays on ~/.android/debug.keystore.
+    val ciKeystore = System.getenv("SPARECAM_KEYSTORE_FILE")
+    signingConfigs {
+        if (!ciKeystore.isNullOrBlank()) {
+            create("ci") {
+                storeFile = file(ciKeystore)
+                storePassword = System.getenv("SPARECAM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SPARECAM_KEY_ALIAS")
+                keyPassword = System.getenv("SPARECAM_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (!ciKeystore.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("ci")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (!ciKeystore.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("ci")
+            }
         }
     }
 
