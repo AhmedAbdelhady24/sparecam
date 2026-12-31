@@ -11,8 +11,8 @@ android {
         applicationId = "com.sparecam.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.7"
+        versionCode = 4
+        versionName = "0.1.8"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
